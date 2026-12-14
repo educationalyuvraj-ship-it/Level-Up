@@ -1,0 +1,62 @@
+name: Build LevelUp Android APK
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+jobs:
+  build-android-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Set up Java 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Install Capacitor dependencies
+        run: npm install
+
+      - name: Generate Android project & sync web assets
+        run: |
+          if [ ! -d "android" ]; then
+            npx cap add android
+          fi
+          npx cap sync android
+
+      - name: Configure Android status bar & pastel splash color
+        run: |
+          mkdir -p android/app/src/main/res/values
+          if [ -f "android/app/src/main/res/values/styles.xml" ]; then
+            sed -i 's/colorPrimaryDark/colorPrimaryDark/g' android/app/src/main/res/values/styles.xml
+          fi
+
+      - name: Build Debug APK with Gradle
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - name: Copy & rename APK
+        run: |
+          mkdir -p release-apk
+          cp android/app/build/outputs/apk/debug/app-debug.apk release-apk/LevelUp-Teacher-Toolkit.apk
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: LevelUp-Teacher-Toolkit-APK
+          path: release-apk/LevelUp-Teacher-Toolkit.apk
+          retention-days: 30

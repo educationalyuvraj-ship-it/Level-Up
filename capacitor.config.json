@@ -1,0 +1,13 @@
+{
+  "appId": "edu.levelup.teachertoolkit",
+  "appName": "LevelUp Teacher Toolkit",
+  "webDir": "www",
+  "bundledWebRuntime": false,
+  "server": {
+    "androidScheme": "https"
+  },
+  "android": {
+    "allowMixedContent": true,
+    "backgroundColor": "#f8f1de"
+  }
+}

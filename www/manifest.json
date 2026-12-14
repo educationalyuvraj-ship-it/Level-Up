@@ -1,0 +1,9 @@
+{
+  "name": "LevelUp Teacher Toolkit",
+  "short_name": "LevelUp",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#f8f1de",
+  "theme_color": "#b9d8fa",
+  "description": "Child-friendly primary school classroom, NCERT question bank, Notes-to-Q&A studio, and student insights toolkit."
+}
