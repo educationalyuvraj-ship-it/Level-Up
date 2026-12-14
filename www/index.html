@@ -451,15 +451,15 @@ tr:last-child td { border-bottom: none; }
 (function() {
   'use strict';
 
-  // ==================== SUPABASE CLOUD AUTH & REALTIME SYNC ====================
+  // ==================== SUPABASE CLOUD AUTH & FULL 11-TABLE REALTIME SYNC ====================
   const DEFAULT_SUPABASE_URL = 'https://uraaoylrvavacfuzfzqj.supabase.co';
   const DEFAULT_SUPABASE_ANON_KEY = 'sb_publishable_xIf9cYxfFI4qG3xPN30bWw_TnVuW68_';
-  const DATA_KEY = 'levelup_school_data_v6';
-  const SESSION_KEY = 'levelup_auth_session_v6';
+  const DATA_KEY = 'levelup_school_data_v7';
+  const SESSION_KEY = 'levelup_auth_session_v7';
 
   let supabaseClient = null;
   let realtimeChannel = null;
-  let cloudSyncState = { connected: false, tablesReady: false, lastSync: null, liveEvents: 0 };
+  let cloudSyncState = { connected: false, tablesReady: false, lastSync: null, liveEvents: 0, lastError: '' };
 
   function initSupabaseClient() {
     if (DEFAULT_SUPABASE_URL && DEFAULT_SUPABASE_ANON_KEY && typeof window.supabase !== 'undefined' && window.supabase.createClient) {
@@ -478,202 +478,304 @@ tr:last-child td { border-bottom: none; }
     return false;
   }
 
-  function isCloudConnected() {
-    return !!supabaseClient;
+  function isCloudConnected() { return !!supabaseClient; }
+  function isLiveCloudSession() { return !!(supabaseClient && session && session.provider === 'supabase'); }
+
+  async function cloudWrite(label, opPromise) {
+    if (!isLiveCloudSession()) {
+      if (session && session.provider === 'local') {
+        cloudSyncState.lastError = 'Local Demo Mode: changes stay on this device until signed in with a Supabase account.';
+      }
+      return { ok: false, localOnly: true };
+    }
+    try {
+      const res = await opPromise;
+      if (res && res.error) {
+        cloudSyncState.lastError = res.error.message || 'Cloud sync rejected';
+        toast(`Cloud sync failed (${label}): ${res.error.message}`, 'warn');
+        return { ok: false, error: res.error };
+      }
+      cloudSyncState.lastError = '';
+      cloudSyncState.lastSync = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      return { ok: true, data: res && res.data };
+    } catch (err) {
+      cloudSyncState.lastError = err.message || 'Network error';
+      toast(`Offline / network error (${label}): saved locally`, 'warn');
+      return { ok: false, error: err };
+    }
   }
 
   async function pullCloudData(silent) {
     if (!supabaseClient) return false;
     try {
-      const [settingsRes, classesRes, assignRes, subRes] = await Promise.all([
-        supabaseClient.from('school_settings').select('teacher_invite_code').eq('id', 1).maybeSingle(),
-        supabaseClient.from('classes').select('id, name, grade, join_code').order('id'),
+      const liveMode = isLiveCloudSession();
+      const [settingsRes, classesRes, profilesRes, questionsRes, assignRes, subRes, tasksRes, recsRes, attRes, lessonsRes, noticesRes] = await Promise.all([
+        supabaseClient.from('school_settings').select('teacher_invite_code, school_name').eq('id', 1).maybeSingle(),
+        supabaseClient.from('classes').select('*').order('id'),
+        supabaseClient.from('profiles').select('*').order('created_at', { ascending: true }),
+        supabaseClient.from('questions').select('*').order('created_at', { ascending: false }),
         supabaseClient.from('assignments').select('*').order('created_at', { ascending: false }),
-        supabaseClient.from('assignment_submissions').select('*').order('updated_at', { ascending: false })
+        supabaseClient.from('assignment_submissions').select('*').order('updated_at', { ascending: false }),
+        supabaseClient.from('admin_tasks').select('*').order('updated_at', { ascending: false }),
+        supabaseClient.from('recommendations').select('*').order('created_at', { ascending: false }),
+        supabaseClient.from('attendance').select('*'),
+        supabaseClient.from('lessons').select('*').order('created_at', { ascending: false }),
+        supabaseClient.from('notices').select('*').order('created_at', { ascending: false })
       ]);
 
-      const anyTableOk = !classesRes.error || !assignRes.error || !subRes.error;
+      const anyTableOk = !classesRes.error || !assignRes.error || !subRes.error || !profilesRes.error;
       cloudSyncState.tablesReady = anyTableOk;
       if (!anyTableOk) return false;
 
-      if (!settingsRes.error && settingsRes.data && settingsRes.data.teacher_invite_code) {
-        state.teacherInviteCode = String(settingsRes.data.teacher_invite_code).toUpperCase();
+      if (!settingsRes.error && settingsRes.data) {
+        if (settingsRes.data.teacher_invite_code) state.teacherInviteCode = String(settingsRes.data.teacher_invite_code).toUpperCase();
+        if (settingsRes.data.school_name) state.schoolName = settingsRes.data.school_name;
       }
+
       if (!classesRes.error && Array.isArray(classesRes.data) && classesRes.data.length) {
-        classesRes.data.forEach(rc => {
+        const mappedClasses = classesRes.data.map(rc => {
           const gradeNum = parseInt(String(rc.grade || '').replace(/\D+/g, ''), 10) || 4;
-          const existing = state.classes.find(c => c.id === rc.id || c.name === rc.name);
-          if (existing) {
-            existing.joinCode = String(rc.join_code || existing.joinCode).toUpperCase();
-          } else {
-            state.classes.push({
-              id: rc.id,
-              name: rc.name,
-              grade: Math.min(5, Math.max(1, gradeNum)),
-              section: 'A',
-              teacherId: 'tch_ravi',
-              room: 'Cloud Room',
-              joinCode: String(rc.join_code || randomCode('CLS' + gradeNum)).toUpperCase(),
-              archived: false
-            });
-          }
+          return {
+            id: rc.id, name: rc.name, grade: Math.min(5, Math.max(1, gradeNum)),
+            section: rc.section || 'A', teacherId: rc.teacher_id || 'tch_ravi',
+            room: rc.room || 'Classroom', joinCode: String(rc.join_code || randomCode('CLS' + gradeNum)).toUpperCase(),
+            archived: !!rc.archived
+          };
+        });
+        if (liveMode) state.classes = mappedClasses;
+        else mappedClasses.forEach(mc => { const ex = state.classes.find(c => c.id === mc.id); if (ex) Object.assign(ex, mc); else state.classes.push(mc); });
+      }
+
+      if (!profilesRes.error && Array.isArray(profilesRes.data)) {
+        const mappedProfiles = profilesRes.data.map((p, idx) => ({
+          id: p.id, role: p.role, name: p.full_name || p.email.split('@')[0], email: p.email,
+          avatar: p.avatar || (p.role === 'admin' ? '👩‍💼' : p.role === 'teacher' ? '👩‍🏫' : '🦊'),
+          subject: p.subject || undefined, classId: p.class_id || null, roll: idx + 1, isCloudProfile: true
+        }));
+        if (liveMode) state.authAccounts = mappedProfiles;
+        else mappedProfiles.forEach(mp => { const ex = state.authAccounts.find(a => a.id === mp.id || a.email.toLowerCase() === mp.email.toLowerCase()); if (ex) Object.assign(ex, mp); else state.authAccounts.push(mp); });
+      }
+
+      if (!questionsRes.error && Array.isArray(questionsRes.data)) {
+        questionsRes.data.forEach(rq => {
+          const mq = {
+            id: rq.id, grade: Number(rq.grade) || 4, subject: rq.subject || 'Math', type: rq.type || 'MCQ',
+            difficulty: rq.difficulty || 'Easy', marks: Number(rq.marks) || 1, competency: rq.competency || 'NCERT',
+            prompt: rq.prompt, options: Array.isArray(rq.options) ? rq.options : [], answer: rq.answer, explanation: rq.explanation || ''
+          };
+          const idx = state.questions.findIndex(q => q.id === mq.id);
+          if (idx >= 0) state.questions[idx] = mq; else state.questions.unshift(mq);
         });
       }
-      if (!assignRes.error && Array.isArray(assignRes.data) && assignRes.data.length) {
-        assignRes.data.forEach(ra => {
-          if (!state.assignments.some(a => a.id === ra.id)) {
-            state.assignments.unshift({
-              id: ra.id,
-              classId: ra.class_id || 'cls_4a',
-              subject: ra.subject || 'Math',
-              title: ra.title || 'Class Homework',
-              instructions: ra.instructions || '',
-              dueDate: ra.due_date || '2026-12-20',
-              retryPolicy: ra.retry_policy || 'once',
-              targetIds: [],
-              questionIds: Array.isArray(ra.question_ids) ? ra.question_ids : []
-            });
-          }
-        });
+
+      if (!assignRes.error && Array.isArray(assignRes.data)) {
+        const mappedAsgs = assignRes.data.map(ra => ({
+          id: ra.id, classId: ra.class_id || 'cls_4a', subject: ra.subject || 'Math',
+          title: ra.title || 'Class Homework', instructions: ra.instructions || '',
+          dueDate: ra.due_date || '2026-12-22', published: ra.published !== false,
+          retryPolicy: String(ra.retry_policy || '1'), targetMode: ra.target_mode || 'class',
+          targetStudentIds: Array.isArray(ra.target_student_ids) ? ra.target_student_ids : [],
+          questionIds: Array.isArray(ra.question_ids) ? ra.question_ids : [],
+          questionsSnapshot: Array.isArray(ra.questions_snapshot) ? ra.questions_snapshot : []
+        }));
+        if (liveMode) state.assignments = mappedAsgs;
+        else mappedAsgs.forEach(ma => { const idx = state.assignments.findIndex(a => a.id === ma.id); if (idx >= 0) state.assignments[idx] = ma; else state.assignments.unshift(ma); });
       }
+
       if (!subRes.error && Array.isArray(subRes.data)) {
-        if (!state.hwProgress) state.hwProgress = {};
+        if (liveMode) { state.hwProgress = {}; state.submissions = []; }
+        else if (!state.hwProgress) state.hwProgress = {};
         subRes.data.forEach(rs => {
           const key = `${rs.assignment_id}::${rs.student_id}`;
           state.hwProgress[key] = {
-            assignmentId: rs.assignment_id,
-            studentId: rs.student_id,
-            studentName: rs.student_name || 'Student',
-            status: rs.status || 'in_progress',
-            answeredCount: rs.answered_count || 0,
-            totalQuestions: rs.total_questions || 0,
-            score: rs.final_score ?? rs.auto_score ?? 0,
-            maxScore: rs.max_score || 0,
+            assignmentId: rs.assignment_id, studentId: rs.student_id, studentName: rs.student_name || 'Student',
+            status: rs.status || 'in_progress', answeredCount: rs.answered_count || 0, totalQuestions: rs.total_questions || 0,
+            score: Number(rs.final_score ?? rs.auto_score ?? 0), maxScore: Number(rs.max_score || 0),
+            teacherNote: rs.teacher_note || '',
             updatedAt: rs.updated_at ? new Date(rs.updated_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Live'
           };
-          if ((rs.status === 'completed' || rs.status === 'graded') && !state.submissions.some(s => s.assignmentId === rs.assignment_id && s.studentId === rs.student_id)) {
-            state.submissions.unshift({
-              id: rs.id || uid('sub'),
-              assignmentId: rs.assignment_id,
-              studentId: rs.student_id,
-              attempt: 1,
-              submittedAt: 'Cloud Sync',
-              answers: rs.answers || {},
-              autoScore: rs.auto_score || 0,
-              maxScore: rs.max_score || 1,
-              finalScore: rs.final_score ?? rs.auto_score ?? 0,
-              status: rs.status === 'graded' ? 'Graded' : 'Needs Review',
-              teacherNote: '',
-              overrides: []
-            });
+          if (rs.status === 'completed' || rs.status === 'graded') {
+            const subObj = {
+              id: rs.id || uid('sub'), assignmentId: rs.assignment_id, studentId: rs.student_id,
+              studentName: rs.student_name || 'Student', attempt: rs.attempt || 1,
+              submittedAt: rs.updated_at ? new Date(rs.updated_at).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'Live',
+              answers: rs.answers || {}, autoScore: Number(rs.auto_score || 0), maxScore: Number(rs.max_score || 1),
+              finalScore: Number(rs.final_score ?? rs.auto_score ?? 0),
+              status: rs.status === 'graded' ? 'Graded' : 'Needs Review', teacherNote: rs.teacher_note || '', overrides: []
+            };
+            const idx = state.submissions.findIndex(s => s.assignmentId === rs.assignment_id && s.studentId === rs.student_id);
+            if (idx >= 0) state.submissions[idx] = subObj; else state.submissions.unshift(subObj);
           }
         });
       }
+
+      if (!tasksRes.error && Array.isArray(tasksRes.data)) {
+        const mappedTasks = tasksRes.data.map(t => ({
+          id: t.id, title: t.title, assignedTo: t.assigned_to, priority: t.priority || 'Medium',
+          dueDate: t.due_date || '2026-12-24', status: t.status || 'Pending', verified: !!t.verified,
+          details: t.details || '', teacherNote: t.teacher_note || ''
+        }));
+        if (liveMode) state.adminTasks = mappedTasks;
+        else mappedTasks.forEach(mt => { const idx = state.adminTasks.findIndex(x => x.id === mt.id); if (idx >= 0) state.adminTasks[idx] = mt; else state.adminTasks.unshift(mt); });
+      }
+
+      if (!recsRes.error && Array.isArray(recsRes.data)) {
+        const mappedRecs = recsRes.data.map(r => ({
+          id: r.id, studentId: r.student_id, tier: r.tier || 'Enrichment', competency: r.competency || 'General',
+          text: r.text, status: r.status || 'pending', approvedBy: r.approved_by || ''
+        }));
+        if (liveMode) state.recommendations = mappedRecs;
+        else mappedRecs.forEach(mr => { const idx = state.recommendations.findIndex(x => x.id === mr.id); if (idx >= 0) state.recommendations[idx] = mr; else state.recommendations.unshift(mr); });
+      }
+
+      if (!attRes.error && Array.isArray(attRes.data)) {
+        if (liveMode) state.attendance = {};
+        attRes.data.forEach(a => {
+          if (!state.attendance[a.date_key]) state.attendance[a.date_key] = {};
+          state.attendance[a.date_key][a.student_id] = a.status;
+        });
+      }
+
+      if (!lessonsRes.error && Array.isArray(lessonsRes.data) && lessonsRes.data.length) {
+        lessonsRes.data.forEach(l => {
+          const ml = { id: l.id, grade: Number(l.grade) || 4, subject: l.subject, title: l.title, outcome: l.outcome || 'NCERT', duration: l.duration || '30 mins', objective: l.objective || '', content: l.content || '' };
+          const idx = state.lessons.findIndex(x => x.id === ml.id);
+          if (idx >= 0) state.lessons[idx] = ml; else state.lessons.unshift(ml);
+        });
+      }
+
+      if (!noticesRes.error && Array.isArray(noticesRes.data)) {
+        const mappedNotices = noticesRes.data.map(n => ({ id: n.id, title: n.title, date: n.date, from: n.from_name, body: n.body }));
+        if (liveMode) state.notices = mappedNotices;
+        else mappedNotices.forEach(mn => { const idx = state.notices.findIndex(x => x.id === mn.id); if (idx >= 0) state.notices[idx] = mn; else state.notices.unshift(mn); });
+      }
+
       cloudSyncState.lastSync = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
       saveData();
       if (!silent) toast('Synced live data from Supabase Cloud!');
       return true;
     } catch (e) {
+      cloudSyncState.lastError = e.message || 'Sync error';
       return false;
     }
   }
 
   async function pushTeacherInviteCode(code) {
-    if (!supabaseClient) return;
-    try {
-      await supabaseClient.from('school_settings').upsert({ id: 1, school_name: 'Sunrise Primary School', teacher_invite_code: code, updated_at: new Date().toISOString() });
-    } catch (e) {}
+    return cloudWrite('Teacher Invite Code', supabaseClient && supabaseClient.from('school_settings').upsert({
+      id: 1, school_name: state.schoolName || 'Sunrise Primary School', teacher_invite_code: code, updated_at: new Date().toISOString()
+    }));
   }
 
   async function pushClassCode(cls) {
-    if (!supabaseClient) return;
-    try {
-      await supabaseClient.from('classes').upsert({ id: cls.id, name: cls.name, grade: 'Class ' + cls.grade, join_code: cls.joinCode });
-    } catch (e) {}
+    return cloudWrite('Class Join Code', supabaseClient && supabaseClient.from('classes').upsert({
+      id: cls.id, name: cls.name, grade: 'Class ' + cls.grade, section: cls.section || 'A', room: cls.room || 'Classroom',
+      join_code: cls.joinCode, archived: !!cls.archived
+    }));
+  }
+
+  async function pushQuestionToCloud(q) {
+    return cloudWrite('Question Bank', supabaseClient && supabaseClient.from('questions').upsert({
+      id: q.id, grade: Number(q.grade) || 4, subject: q.subject, type: q.type, difficulty: q.difficulty || 'Easy',
+      marks: Number(q.marks) || 1, competency: q.competency || 'NCERT', prompt: q.prompt, options: q.options || [],
+      answer: q.answer, explanation: q.explanation || '', created_by: isLiveCloudSession() ? session.id : null
+    }));
+  }
+
+  async function deleteQuestionFromCloud(qid) {
+    return cloudWrite('Delete Question', supabaseClient && supabaseClient.from('questions').delete().eq('id', qid));
   }
 
   async function pushAssignmentToCloud(a) {
-    if (!supabaseClient) return;
-    try {
-      await supabaseClient.from('assignments').upsert({
-        id: a.id,
-        class_id: a.classId,
-        subject: a.subject,
-        title: a.title,
-        instructions: a.instructions,
-        due_date: a.dueDate,
-        retry_policy: a.retryPolicy || 'once',
-        question_ids: a.questionIds || [],
-        created_by: session && session.provider === 'supabase' ? session.id : null
-      });
-    } catch (e) {}
+    return cloudWrite('Homework Assignment', supabaseClient && supabaseClient.from('assignments').upsert({
+      id: a.id, class_id: a.classId, subject: a.subject, title: a.title, instructions: a.instructions,
+      due_date: a.dueDate, published: a.published !== false, retry_policy: String(a.retryPolicy || '1'),
+      target_mode: a.targetMode || 'class', target_student_ids: a.targetStudentIds || [],
+      question_ids: a.questionIds || [], questions_snapshot: a.questionsSnapshot || [],
+      created_by: isLiveCloudSession() ? session.id : null
+    }));
   }
 
   async function pushHomeworkProgress(assignmentId, status, extra) {
     if (!state.hwProgress) state.hwProgress = {};
-    const key = `${assignmentId}::${session.id}`;
+    const targetStudentId = (extra && extra.studentId) || session.id;
+    const targetStudentName = (extra && extra.studentName) || session.name;
+    const key = `${assignmentId}::${targetStudentId}`;
     const nowLabel = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     state.hwProgress[key] = {
-      assignmentId,
-      studentId: session.id,
-      studentName: session.name,
-      status,
-      answeredCount: (extra && extra.answeredCount) || 0,
-      totalQuestions: (extra && extra.totalQuestions) || 0,
-      score: (extra && extra.score) || 0,
-      maxScore: (extra && extra.maxScore) || 0,
-      updatedAt: nowLabel
+      assignmentId, studentId: targetStudentId, studentName: targetStudentName, status,
+      answeredCount: (extra && extra.answeredCount) || 0, totalQuestions: (extra && extra.totalQuestions) || 0,
+      score: Number((extra && extra.finalScore) ?? (extra && extra.score) ?? 0),
+      maxScore: Number((extra && extra.maxScore) || 0), teacherNote: (extra && extra.teacherNote) || '', updatedAt: nowLabel
     };
     saveData();
-    if (!supabaseClient) return;
-    try {
-      await supabaseClient.from('assignment_submissions').upsert({
-        assignment_id: assignmentId,
-        student_id: session.id,
-        student_name: session.name,
-        status,
-        answered_count: (extra && extra.answeredCount) || 0,
-        total_questions: (extra && extra.totalQuestions) || 0,
-        auto_score: (extra && extra.score) || 0,
-        final_score: (extra && extra.score) || 0,
-        max_score: (extra && extra.maxScore) || 0,
-        answers: (extra && extra.answers) || {},
-        updated_at: new Date().toISOString()
-      }, { onConflict: 'assignment_id,student_id' });
-    } catch (e) {}
+    return cloudWrite('Homework Progress', supabaseClient && supabaseClient.from('assignment_submissions').upsert({
+      assignment_id: assignmentId, student_id: targetStudentId, student_name: targetStudentName,
+      attempt: (extra && extra.attempt) || 1, status,
+      answered_count: (extra && extra.answeredCount) || 0, total_questions: (extra && extra.totalQuestions) || 0,
+      auto_score: Number((extra && extra.autoScore) ?? (extra && extra.score) ?? 0),
+      final_score: Number((extra && extra.finalScore) ?? (extra && extra.score) ?? 0),
+      max_score: Number((extra && extra.maxScore) || 0), answers: (extra && extra.answers) || {},
+      teacher_note: (extra && extra.teacherNote) || '', updated_at: new Date().toISOString()
+    }, { onConflict: 'assignment_id,student_id' }));
+  }
+
+  async function pushAdminTaskToCloud(t) {
+    return cloudWrite('Faculty Task', supabaseClient && supabaseClient.from('admin_tasks').upsert({
+      id: t.id, title: t.title, assigned_to: t.assignedTo, priority: t.priority || 'Medium',
+      due_date: t.dueDate || '2026-12-24', status: t.status || 'Pending', verified: !!t.verified,
+      details: t.details || '', teacher_note: t.teacherNote || '', updated_at: new Date().toISOString()
+    }));
+  }
+
+  async function deleteAdminTaskFromCloud(tid) {
+    return cloudWrite('Delete Task', supabaseClient && supabaseClient.from('admin_tasks').delete().eq('id', tid));
+  }
+
+  async function pushRecommendationToCloud(r) {
+    return cloudWrite('Student Tip', supabaseClient && supabaseClient.from('recommendations').upsert({
+      id: r.id, student_id: r.studentId, tier: r.tier || 'Enrichment', competency: r.competency || 'General',
+      text: r.text, status: r.status || 'pending', approved_by: r.approvedBy || ''
+    }));
+  }
+
+  async function pushAttendanceToCloud(dateKey, classId, studentId, status) {
+    return cloudWrite('Attendance', supabaseClient && supabaseClient.from('attendance').upsert({
+      date_key: dateKey, class_id: classId, student_id: studentId, status,
+      marked_by: isLiveCloudSession() ? session.id : null, updated_at: new Date().toISOString()
+    }, { onConflict: 'date_key,student_id' }));
+  }
+
+  async function pushLessonToCloud(l) {
+    return cloudWrite('Lesson', supabaseClient && supabaseClient.from('lessons').upsert({
+      id: l.id, grade: Number(l.grade) || 4, subject: l.subject, title: l.title,
+      outcome: l.outcome || 'NCERT', duration: l.duration || '30 mins', objective: l.objective || '', content: l.content || ''
+    }));
+  }
+
+  async function pushNoticeToCloud(n) {
+    return cloudWrite('School Notice', supabaseClient && supabaseClient.from('notices').upsert({
+      id: n.id, title: n.title, date: n.date, from_name: n.from, body: n.body
+    }));
   }
 
   function startRealtimeSync() {
     if (!supabaseClient || realtimeChannel) return;
     try {
-      realtimeChannel = supabaseClient
-        .channel('levelup-realtime-sync')
-        .on('postgres_changes', { event: '*', schema: 'public', table: 'assignment_submissions' }, async (payload) => {
+      const tables = ['school_settings', 'classes', 'profiles', 'questions', 'assignments', 'assignment_submissions', 'admin_tasks', 'recommendations', 'attendance', 'lessons', 'notices'];
+      let ch = supabaseClient.channel('levelup-realtime-all');
+      tables.forEach(tbl => {
+        ch = ch.on('postgres_changes', { event: '*', schema: 'public', table: tbl }, async (payload) => {
           cloudSyncState.liveEvents += 1;
           await pullCloudData(true);
           if (session) renderApp();
-          const row = payload && payload.new;
-          if (row && session && session.role !== 'student') {
-            const verb = row.status === 'completed' ? 'finished' : 'started';
+          if (tbl === 'assignment_submissions' && payload && payload.new && session && session.role !== 'student') {
+            const row = payload.new;
+            const verb = row.status === 'completed' ? 'finished' : row.status === 'graded' ? 'was graded on' : 'started';
             toast(`🟢 Live: ${row.student_name || 'A student'} ${verb} homework!`);
           }
-        })
-        .on('postgres_changes', { event: '*', schema: 'public', table: 'assignments' }, async () => {
-          cloudSyncState.liveEvents += 1;
-          await pullCloudData(true);
-          if (session) renderApp();
-        })
-        .on('postgres_changes', { event: '*', schema: 'public', table: 'classes' }, async () => {
-          cloudSyncState.liveEvents += 1;
-          await pullCloudData(true);
-          if (session) renderApp();
-        })
-        .on('postgres_changes', { event: '*', schema: 'public', table: 'school_settings' }, async () => {
-          cloudSyncState.liveEvents += 1;
-          await pullCloudData(true);
-          if (session) renderApp();
-        })
-        .subscribe();
+        });
+      });
+      realtimeChannel = ch.subscribe();
     } catch (e) {}
   }
 
@@ -944,14 +1046,36 @@ tr:last-child td { border-bottom: none; }
     saveData(); renderApp(); toast('Switched active class to ' + t.name);
   }
 
+  function getStudentStats(sid) {
+    if (!state.studentStats) state.studentStats = {};
+    if (!state.studentStats[sid]) {
+      state.studentStats[sid] = {
+        stars: sid === 'stu_aarav' ? 120 : 20,
+        badges: sid === 'stu_aarav' ? ['🌟 Fraction Explorer', '📚 Homework Hero'] : ['🌱 New Explorer']
+      };
+    }
+    return state.studentStats[sid];
+  }
+
+  function addStudentStars(sid, delta, badge) {
+    const st = getStudentStats(sid);
+    st.stars = (st.stars || 0) + delta;
+    if (badge && !st.badges.includes(badge)) st.badges.push(badge);
+  }
+
+  function getQuestionsForAssignment(a) {
+    if (Array.isArray(a.questionsSnapshot) && a.questionsSnapshot.length) return a.questionsSnapshot;
+    return (a.questionIds || []).map(id => state.questions.find(q => q.id === id)).filter(Boolean);
+  }
+
   function getStudentMastery(sid) {
-    const logs = state.evidenceLog.filter(e => e.studentId === sid);
-    if (!logs.length) return { avg: null, byComp: {}, count: 0 };
-    const byComp = {};
-    logs.forEach(l => { if (!byComp[l.competency]) byComp[l.competency] = []; byComp[l.competency].push(l.scorePct); });
-    const compAvgs = {}; let tot = 0, k = 0;
-    Object.keys(byComp).forEach(c => { compAvgs[c] = Math.round(byComp[c].reduce((a,b)=>a+b,0)/byComp[c].length); tot += compAvgs[c]; k++; });
-    return { avg: k ? Math.round(tot/k) : null, byComp: compAvgs, count: logs.length };
+    const scores = [];
+    state.submissions.filter(s => s.studentId === sid && Number(s.maxScore) > 0).forEach(s => {
+      scores.push(Math.round((Number(s.finalScore ?? s.autoScore ?? 0) / Number(s.maxScore)) * 100));
+    });
+    state.evidenceLog.filter(e => e.studentId === sid).forEach(l => scores.push(Number(l.scorePct)));
+    if (!scores.length) return { avg: null, count: 0 };
+    return { avg: Math.round(scores.reduce((a, b) => a + b, 0) / scores.length), count: scores.length };
   }
 
   function getClassAvgMastery(cid) {
@@ -960,15 +1084,21 @@ tr:last-child td { border-bottom: none; }
   }
 
   function isAssignmentVisibleToStudent(a, stu) {
-    if (!a.published || a.classId !== stu.classId) return false;
+    if (a.published === false || a.classId !== stu.classId) return false;
     if (a.targetMode === 'selected') return Array.isArray(a.targetStudentIds) && a.targetStudentIds.includes(stu.id);
     return true;
   }
 
   function getStudentAttempts(aid, sid) { return state.submissions.filter(s => s.assignmentId === aid && s.studentId === sid); }
+  function getMaxAttempts(retryPolicy) {
+    const rp = String(retryPolicy || '1').toLowerCase();
+    if (rp === 'unlimited') return Infinity;
+    if (rp === 'once') return 1;
+    return Math.max(1, parseInt(rp, 10) || 1);
+  }
   function canStudentRetry(a, sid) {
     const n = getStudentAttempts(a.id, sid).length;
-    return a.retryPolicy === 'unlimited' ? true : n < (Number(a.retryPolicy) || 1);
+    return n < getMaxAttempts(a.retryPolicy);
   }
 
   function randomCode(prefix) {
@@ -1050,6 +1180,10 @@ tr:last-child td { border-bottom: none; }
                   <button class="pw-toggle" type="button" id="toggleLoginPw" aria-label="Show password">👁️</button>
                 </div>
               </div>
+              <div class="flex-between mb-12" style="margin-top:-4px;">
+                <span class="muted" style="font-size:0.78rem;">Role is locked to your verified account.</span>
+                <button class="btn btn-soft btn-sm" id="btnForgotPw" type="button" style="min-height:32px;padding:4px 10px;font-size:0.78rem;">🔑 Forgot Password?</button>
+              </div>
               <button class="btn btn-primary mobile-full" type="submit" ${state.ui.authBusy ? 'disabled' : ''}>${state.ui.authBusy ? 'Signing in...' : '🚀 Sign In to LevelUp'}</button>
             </form>
 
@@ -1116,6 +1250,17 @@ tr:last-child td { border-bottom: none; }
       document.getElementById('loginForm').onsubmit = async (e) => {
         e.preventDefault();
         await handleLogin(document.getElementById('loginEmail').value.trim().toLowerCase(), document.getElementById('loginPw').value);
+      };
+      const btnFp = document.getElementById('btnForgotPw');
+      if (btnFp) btnFp.onclick = async () => {
+        const em = (document.getElementById('loginEmail').value || '').trim().toLowerCase();
+        if (!em || !em.includes('@')) return toast('Enter your school email above first, then click Forgot Password.', 'warn');
+        if (!isCloudConnected()) return toast('Password reset emails require Supabase Cloud connection.', 'warn');
+        try {
+          const { error } = await supabaseClient.auth.resetPasswordForEmail(em);
+          if (error) return toast('Reset failed: ' + error.message, 'warn');
+          toast('Password reset link sent to ' + em + '!');
+        } catch (err) { toast('Could not send reset email: ' + err.message, 'warn'); }
       };
     } else {
       const pw = document.getElementById('suPw');
@@ -1379,7 +1524,7 @@ tr:last-child td { border-bottom: none; }
     ],
     admin: [
       { id: 'adm_overview', icon: '🏫', label: 'School Overview' },
-      { id: 'adm_codes', icon: '🔑', label: 'Invite Codes & Supabase' },
+      { id: 'adm_codes', icon: '🔑', label: 'Invite & Class Codes' },
       { id: 'adm_tasks', icon: '📋', label: 'Faculty Tasks', badge: () => state.adminTasks.filter(t => t.status !== 'Completed').length },
       { id: 'adm_rosters', icon: '👥', label: 'Accounts & Rosters' }
     ]
@@ -1422,14 +1567,14 @@ tr:last-child td { border-bottom: none; }
     roleBadge.textContent = session.role === 'admin' ? '🏫 Admin Portal' : session.role === 'teacher' ? '👩‍🏫 Teacher Portal' : '🎒 Student Portal';
 
     const cloudBadge = document.getElementById('topCloudStatus');
-    cloudBadge.textContent = session.provider === 'supabase' ? '☁️ Supabase Auth' : '🛡️ Local Auth';
+    cloudBadge.textContent = session.provider === 'supabase' ? '☁️ Live Cloud' : '🧪 Demo Mode';
 
     const pickerWrap = document.getElementById('topClassPickerWrap');
     const starPill = document.getElementById('studentStarPill');
     if (session.role === 'student') {
       pickerWrap.classList.add('hidden');
       starPill.classList.remove('hidden');
-      document.getElementById('studentStarsCount').textContent = state.studentStars;
+      document.getElementById('studentStarsCount').textContent = getStudentStats(session.id).stars;
     } else {
       pickerWrap.classList.remove('hidden');
       starPill.classList.add('hidden');
@@ -1470,15 +1615,20 @@ tr:last-child td { border-bottom: none; }
 
   function renderAdminOverview() {
     const activeClasses = state.classes.filter(c => !c.archived);
+    const demoWarn = session.provider === 'local'
+      ? `<div class="callout callout-yellow mb-12"><span>🧪</span><div><strong>Demo Mode Active:</strong> Changes made with demo credentials stay on this device. Sign in with your real Supabase Admin account to sync invite codes, tasks, and homework across phones.</div></div>`
+      : '';
     return `
+      ${demoWarn}
       <section class="hero-banner admin-hero">
         <div>
           <span class="badge badge-purple" style="margin-bottom:7px;">🏫 Admin Supervision · ${esc(state.schoolName)}</span>
           <h1 class="hero-title">Welcome, ${esc(session.name)}! 👩‍💼</h1>
-          <p class="hero-sub">Manage school invite codes, connect Supabase Cloud Auth, assign faculty tasks, and oversee school-wide mastery.</p>
+          <p class="hero-sub">Manage school invite codes, assign faculty tasks, publish school notices, and track real-time homework progress across every class.</p>
           <div class="flex-row mt-12">
-            <button class="btn btn-purple mobile-full" data-goto="adm_codes" type="button">🔑 Manage Invite Codes & Supabase</button>
+            <button class="btn btn-purple mobile-full" data-goto="adm_codes" type="button">🔑 Invite &amp; Class Codes</button>
             <button class="btn btn-mint mobile-full" data-goto="adm_tasks" type="button">📋 Assign Faculty Task</button>
+            <button class="btn btn-primary mobile-full" id="btnPostNotice" type="button">📢 Post School Notice</button>
           </div>
         </div>
         <div style="font-size:3.5rem;" aria-hidden="true">🏫🔑</div>
@@ -1489,19 +1639,35 @@ tr:last-child td { border-bottom: none; }
         <div class="kpi-card kpi-blue"><div class="kpi-label">Students</div><div class="kpi-val">${getStudents().length}</div></div>
         <div class="kpi-card kpi-coral"><div class="kpi-label">Open Tasks</div><div class="kpi-val">${state.adminTasks.filter(t=>t.status!=='Completed').length}</div></div>
       </div>
+
       <div class="card">
-        <h2 class="section-title" style="font-size:1.18rem;margin-bottom:12px;">🏫 Class Join Codes & Health</h2>
-        <div class="table-wrap">
-          <table>
-            <thead><tr><th>Class</th><th>Join Code</th><th>Students</th><th>Avg Mastery</th></tr></thead>
-            <tbody>
-              ${activeClasses.map(c => {
-                const avg = getClassAvgMastery(c.id);
-                return `<tr><td><strong>${GRADE_META[c.grade].emoji} ${esc(c.name)}</strong></td><td><span class="code-chip">${esc(c.joinCode)}</span></td><td>${getStudentsInClass(c.id).length}</td><td>${avg !== null ? avg + '%' : 'Pending'}</td></tr>`;
-              }).join('')}
-            </tbody>
-          </table>
+        <div class="flex-between mb-12">
+          <h2 class="section-title" style="font-size:1.15rem;">📊 School-Wide Real-Time Homework Progress</h2>
+          <button class="btn btn-soft btn-sm" id="btnRefreshHwLive" type="button">🟢 Refresh Live</button>
         </div>
+        <div class="grid-2">
+          ${state.assignments.map(a => {
+            const cls = state.classes.find(c => c.id === a.classId) || { name: a.classId };
+            const st = getHomeworkLiveStats(a, getStudentsInClass(a.classId));
+            return `<div class="card" style="background:var(--school-cream-soft);padding:14px;">
+              <div class="flex-between mb-12"><strong>${esc(a.title)}</strong><span class="badge badge-blue">${esc(cls.name)}</span></div>
+              <div style="background:#e8dfd0;height:10px;border-radius:999px;overflow:hidden;display:flex;margin-bottom:8px;">
+                <div style="width:${st.donePct}%;background:#3cb371;"></div>
+                <div style="width:${st.doingPct}%;background:#f5b83d;"></div>
+              </div>
+              <div class="flex-row" style="font-size:0.8rem;">
+                <span class="badge badge-mint">✅ ${st.finished.length} Finished</span>
+                <span class="badge badge-yellow">⏳ ${st.doing.length} Doing</span>
+                <span class="badge badge-neutral">⬜ ${st.notStarted.length} Not Started</span>
+              </div>
+            </div>`;
+          }).join('') || '<p class="muted">No homework published across classes yet.</p>'}
+        </div>
+      </div>
+
+      <div class="card">
+        <h2 class="section-title" style="font-size:1.15rem;margin-bottom:10px;">📢 Recent School Notices (${state.notices.length})</h2>
+        ${state.notices.map(n => `<div style="padding:10px 12px;border-radius:12px;background:var(--school-yellow-soft);margin-bottom:8px;"><strong>${esc(n.title)}</strong> <span class="muted" style="font-size:0.78rem;">· ${esc(n.date)} · ${esc(n.from)}</span><div style="font-size:0.85rem;margin-top:4px;">${esc(n.body)}</div></div>`).join('') || '<p class="muted">No notices posted yet.</p>'}
       </div>
     `;
   }
@@ -1636,7 +1802,7 @@ tr:last-child td { border-bottom: none; }
   }
 
   function renderTeacherAdminTasks() {
-    const mine = state.adminTasks.filter(t => t.assignedTo === session.id || t.assignedTo === 'tch_ravi');
+    const mine = state.adminTasks.filter(t => t.assignedTo === session.id);
     return `
       <div class="section-header"><h1 class="section-title">📌 Assigned Admin Tasks</h1></div>
       <div class="grid-2">
@@ -1693,12 +1859,14 @@ tr:last-child td { border-bottom: none; }
       body = `<div class="grid-2">${chs.map(ch => `<div class="card"><div class="flex-between mb-12"><span class="badge badge-blue">${esc(ch.subject)}</span><button class="btn btn-sm ${ch.status==='Completed'?'btn-mint':'btn-primary'} btn-cycle-ch" data-chid="${ch.id}" type="button">${esc(ch.status)} ↻</button></div><strong>${esc(ch.title)}</strong><div class="muted" style="font-size:0.8rem;margin-top:4px;">NCERT: ${esc(ch.outcome)}</div></div>`).join('') || '<div class="card">No topics for Grade ' + cls.grade + ' yet.</div>'}</div>`;
     } else if (tab === 'lessons') {
       const ls = state.lessons.filter(l => Number(l.grade) === Number(cls.grade));
-      body = `<div class="grid-2">${ls.map(l => `<div class="card"><span class="badge badge-purple mb-12">${esc(l.subject)} · ${esc(l.duration)}</span><h3 style="margin:0 0 6px;font-family:var(--font-display);">${esc(l.title)}</h3><div class="muted" style="font-size:0.85rem;">${esc(l.objective)}</div></div>`).join('') || '<div class="card">No lessons for Grade ' + cls.grade + ' yet.</div>'}</div>`;
+      body = `
+        <div class="flex-between mb-12"><span class="muted" style="font-size:0.85rem;">Lessons published here appear immediately in Students' Fun Lessons.</span><button class="btn btn-purple btn-sm" id="btnAddLesson" type="button">➕ Add Lesson</button></div>
+        <div class="grid-2">${ls.map(l => `<div class="card"><span class="badge badge-purple mb-12">${esc(l.subject)} · ${esc(l.duration)}</span><h3 style="margin:0 0 6px;font-family:var(--font-display);">${esc(l.title)}</h3><div class="muted" style="font-size:0.85rem;margin-bottom:6px;">${esc(l.objective)}</div>${l.content ? `<div style="font-size:0.82rem;white-space:pre-line;background:var(--school-cream-soft);padding:8px 10px;border-radius:10px;">${esc(l.content)}</div>` : ''}</div>`).join('') || '<div class="card">No lessons for Grade ' + cls.grade + ' yet.</div>'}</div>`;
     } else {
       body = `<div class="table-wrap"><table><thead><tr><th>Code</th><th>Grade</th><th>Subject</th><th>NCERT Learning Outcome (2017)</th></tr></thead><tbody>${NCERT_OUTCOMES.map(o => `<tr><td><span class="badge badge-purple">${esc(o.code)}</span></td><td>Class ${o.grade}</td><td>${esc(o.subject)}</td><td>${esc(o.text)}</td></tr>`).join('')}</tbody></table></div>`;
     }
     return `
-      <div class="section-header"><h1 class="section-title">📚 Syllabus & Lessons — ${esc(cls.name)}</h1></div>
+      <div class="section-header"><h1 class="section-title">📚 Syllabus &amp; Lessons — ${esc(cls.name)}</h1></div>
       <div class="tabs">
         <button class="tab-btn ${tab==='chapters'?'active':''}" data-stab="chapters" type="button">📖 Topics</button>
         <button class="tab-btn ${tab==='lessons'?'active':''}" data-stab="lessons" type="button">🧑‍🏫 Lessons</button>
@@ -1714,24 +1882,45 @@ tr:last-child td { border-bottom: none; }
     let body = '';
     if (tab === 'bank') {
       const list = state.questions.filter(q => Number(q.grade) === Number(cls.grade));
-      body = list.map(q => `<div class="card mb-12"><div class="flex-row mb-12"><span class="badge badge-purple">Class ${q.grade}</span><span class="badge badge-blue">${esc(q.subject)}</span><span class="badge badge-yellow">${esc(q.type)}</span></div><strong>${esc(q.prompt)}</strong><div class="muted mt-12" style="font-size:0.84rem;">Key: <strong>${esc(q.answer)}</strong> · ${esc(q.explanation)}</div></div>`).join('') || '<div class="card">No questions yet.</div>';
+      body = `
+        <div class="flex-between mb-12">
+          <span class="muted" style="font-size:0.85rem;">${list.length} questions ready for Class ${cls.grade} homework &amp; practice.</span>
+          <button class="btn btn-primary btn-sm" id="btnAddQuestion" type="button">➕ Add Question</button>
+        </div>
+        ${list.map(q => `
+          <div class="card mb-12">
+            <div class="flex-between mb-12">
+              <div class="flex-row"><span class="badge badge-purple">Class ${q.grade}</span><span class="badge badge-blue">${esc(q.subject)}</span><span class="badge badge-yellow">${esc(q.type)} · ${q.marks||1}m</span></div>
+              <div class="flex-row">
+                <button class="btn btn-soft btn-sm btn-edit-q" data-qid="${q.id}" type="button">✏️ Edit</button>
+                <button class="btn btn-soft btn-sm btn-del-q" data-qid="${q.id}" type="button">🗑️</button>
+              </div>
+            </div>
+            <strong>${esc(q.prompt)}</strong>
+            ${q.options && q.options.length ? `<div class="muted" style="font-size:0.82rem;margin-top:6px;">Options: ${q.options.map(o => esc(o)).join(' · ')}</div>` : ''}
+            <div class="muted mt-12" style="font-size:0.84rem;">Key: <strong>${esc(q.answer)}</strong> · ${esc(q.explanation)}</div>
+          </div>`).join('') || '<div class="card">No questions yet. Add one or generate from notes!</div>'}`;
     } else {
       const drafts = state.ui.generatedDrafts || [];
       body = `
         <div class="card mb-12">
           <div class="flex-row mb-12">${SAMPLE_NOTES.map(sn => `<button class="btn btn-soft btn-sm btn-load-sample" data-sid="${sn.id}" type="button">${esc(sn.label)}</button>`).join('')}</div>
+          <div class="field mb-12">
+            <label>Upload Notes File (TXT, MD, CSV — up to 5 MB)</label>
+            <input type="file" class="input" id="notesFileInput" accept=".txt,.md,.csv,.json">
+          </div>
           <div class="field mb-12"><label>Editable Notes Review Pane</label><textarea class="textarea" id="notesReviewArea" style="min-height:130px;">${esc(state.ui.notesText)}</textarea></div>
-          <button class="btn btn-purple mobile-full" id="btnGenerateQA" type="button">✨ Generate Editable Q&A</button>
+          <button class="btn btn-purple mobile-full" id="btnGenerateQA" type="button">✨ Generate Editable Q&amp;A</button>
         </div>
         ${drafts.map((d, i) => `<div class="qa-edit-card"><strong>Q${i+1} (${esc(d.type)}):</strong> <input class="input draft-prompt mt-12" data-did="${d.id}" value="${esc(d.prompt)}"><div class="mt-12"><label style="font-size:0.8rem;font-weight:800;">Answer:</label><input class="input draft-ans" data-did="${d.id}" value="${esc(d.answer)}"></div></div>`).join('')}
         ${drafts.length ? `<button class="btn btn-mint mobile-full" id="btnSaveDrafts" type="button">💾 Save All to Class ${cls.grade} Bank</button>` : ''}
       `;
     }
     return `
-      <div class="section-header"><h1 class="section-title">✨ Question Bank & Q&A Studio</h1></div>
+      <div class="section-header"><h1 class="section-title">✨ Question Bank &amp; Q&amp;A Studio</h1></div>
       <div class="tabs">
         <button class="tab-btn ${tab==='bank'?'active':''}" data-qtab="bank" type="button">📚 Class ${cls.grade} Bank</button>
-        <button class="tab-btn ${tab==='notes'?'active':''}" data-qtab="notes" type="button">✨ Notes-to-Q&A</button>
+        <button class="tab-btn ${tab==='notes'?'active':''}" data-qtab="notes" type="button">✨ Notes-to-Q&amp;A</button>
       </div>
       ${body}
     `;
@@ -1742,7 +1931,10 @@ tr:last-child td { border-bottom: none; }
     const finished = [];
     const doing = [];
     const notStarted = [];
-    students.forEach(s => {
+    const targetStudents = assignment.targetMode === 'selected' && Array.isArray(assignment.targetStudentIds) && assignment.targetStudentIds.length
+      ? students.filter(s => assignment.targetStudentIds.includes(s.id))
+      : students;
+    targetStudents.forEach(s => {
       const sub = state.submissions.find(x => x.assignmentId === assignment.id && x.studentId === s.id);
       const p = progMap[`${assignment.id}::${s.id}`];
       if (sub || (p && (p.status === 'completed' || p.status === 'graded'))) {
@@ -1755,12 +1947,9 @@ tr:last-child td { border-bottom: none; }
         notStarted.push({ name: s.name, avatar: s.avatar || '🎒' });
       }
     });
-    const total = Math.max(1, students.length);
+    const total = Math.max(1, targetStudents.length);
     return {
-      finished,
-      doing,
-      notStarted,
-      total: students.length,
+      finished, doing, notStarted, total: targetStudents.length,
       donePct: Math.round((finished.length / total) * 100),
       doingPct: Math.round((doing.length / total) * 100)
     };
@@ -1784,6 +1973,7 @@ tr:last-child td { border-bottom: none; }
       <div class="grid-2">
         ${list.map(a => {
           const st = getHomeworkLiveStats(a, stus);
+          const rpLabel = a.retryPolicy === 'unlimited' ? 'Unlimited retries' : `${getMaxAttempts(a.retryPolicy)} attempt(s)`;
           return `
             <div class="card">
               <div class="flex-between mb-12">
@@ -1792,7 +1982,7 @@ tr:last-child td { border-bottom: none; }
               </div>
               <h3 style="margin:0 0 6px;font-family:var(--font-display);">${esc(a.title)}</h3>
               <p class="muted" style="font-size:0.86rem;margin:0 0 10px;">${esc(a.instructions)}</p>
-              <div class="muted" style="font-size:0.82rem;margin-bottom:12px;">📅 Due: ${esc(a.dueDate)} · ❓ ${a.questionIds.length} Qs</div>
+              <div class="muted" style="font-size:0.82rem;margin-bottom:12px;">📅 Due: ${esc(a.dueDate)} · ❓ ${getQuestionsForAssignment(a).length} Qs · 🔁 ${rpLabel}</div>
 
               <div style="background:#efe8da;height:12px;border-radius:999px;overflow:hidden;display:flex;margin-bottom:12px;" aria-label="Homework completion bar">
                 <div style="width:${st.donePct}%;background:#3cb371;transition:width .3s;"></div>
@@ -1825,12 +2015,35 @@ tr:last-child td { border-bottom: none; }
   }
 
   function renderReviewGrading() {
+    const cls = getActiveClass();
+    const clsAsgIds = new Set(state.assignments.filter(a => a.classId === cls.id).map(a => a.id));
+    const list = state.submissions.filter(sub => clsAsgIds.has(sub.assignmentId));
     return `
-      <div class="section-header"><h1 class="section-title">✅ Review & Grading</h1></div>
-      ${state.submissions.map(sub => {
-        const stu = state.authAccounts.find(s => s.id === sub.studentId) || { name: 'Student', avatar: '🎒' };
-        return `<div class="card mb-12"><div class="flex-between mb-12"><strong>${stu.avatar} ${esc(stu.name)}</strong><span class="badge ${sub.status==='Graded'?'badge-mint':'badge-coral'}">${esc(sub.status)} · ${sub.finalScore}/${sub.maxScore}</span></div><div class="flex-row"><input type="number" class="input sub-score-inp" data-subid="${sub.id}" value="${sub.finalScore}" style="width:90px;"><button class="btn btn-mint btn-sm btn-approve-grade" data-subid="${sub.id}" type="button">💾 Finalize Grade</button></div></div>`;
-      }).join('')}
+      <div class="section-header"><h1 class="section-title">✅ Review &amp; Grading — ${esc(cls.name)}</h1></div>
+      ${list.map(sub => {
+        const stu = state.authAccounts.find(s => s.id === sub.studentId) || { name: sub.studentName || 'Student', avatar: '🎒' };
+        const asg = state.assignments.find(a => a.id === sub.assignmentId) || { title: 'Homework', questionIds: [] };
+        const qs = getQuestionsForAssignment(asg);
+        return `
+          <div class="card mb-12">
+            <div class="flex-between mb-12">
+              <div><strong>${stu.avatar} ${esc(stu.name)}</strong> <span class="muted" style="font-size:0.82rem;">· ${esc(asg.title)} · ${esc(sub.submittedAt)}</span></div>
+              <span class="badge ${sub.status==='Graded'?'badge-mint':'badge-coral'}">${esc(sub.status)} · ${sub.finalScore}/${sub.maxScore}</span>
+            </div>
+            ${qs.length ? `<div style="background:var(--school-cream-soft);padding:10px 12px;border-radius:12px;margin-bottom:12px;font-size:0.84rem;">
+              ${qs.map((q, i) => {
+                const given = (sub.answers && sub.answers[q.id]) || '(no answer)';
+                const ok = String(given).trim().toLowerCase() === String(q.answer).trim().toLowerCase();
+                return `<div style="margin-bottom:6px;"><strong>Q${i+1}:</strong> ${esc(q.prompt)}<br><span style="color:${ok?'#1d6f49':'#b42334'};font-weight:700;">Student: ${esc(given)}</span> · <span class="muted">Key: ${esc(q.answer)}</span></div>`;
+              }).join('')}
+            </div>` : ''}
+            <div class="form-grid" style="margin-bottom:10px;">
+              <div class="field"><label>Final Score (out of ${sub.maxScore})</label><input type="number" class="input sub-score-inp" data-subid="${sub.id}" value="${sub.finalScore}" min="0" max="${sub.maxScore}"></div>
+              <div class="field"><label>Teacher Feedback Note (visible to student)</label><input class="input sub-note-inp" data-subid="${sub.id}" value="${esc(sub.teacherNote || '')}" placeholder="Great effort! Remember to check..."></div>
+            </div>
+            <button class="btn btn-mint btn-sm btn-approve-grade" data-subid="${sub.id}" type="button">💾 Finalize &amp; Sync Grade</button>
+          </div>`;
+      }).join('') || '<div class="card">No homework submissions for ' + esc(cls.name) + ' yet.</div>'}
     `;
   }
 
@@ -1843,8 +2056,12 @@ tr:last-child td { border-bottom: none; }
         ${stus.map(s => {
           const m = getStudentMastery(s.id);
           const recs = state.recommendations.filter(r => r.studentId === s.id);
-          return `<div class="card"><div class="flex-between mb-12"><strong>${s.avatar} ${esc(s.name)}</strong><span class="badge badge-purple">${m.avg!==null?m.avg+'% Mastery':'No evidence'}</span></div>${recs.map(r => `<div style="padding:9px;background:var(--school-cream-soft);border-radius:12px;margin-bottom:6px;font-size:0.86rem;"><div>${esc(r.text)}</div>${r.status==='pending'?`<button class="btn btn-mint btn-sm mt-12 btn-approve-rec" data-rid="${r.id}" type="button">✅ Approve for Student</button>`:`<span class="badge badge-mint mt-12">Approved</span>`}</div>`).join('') || '<div class="muted" style="font-size:0.84rem;">No recommendations yet.</div>'}</div>`;
-        }).join('')}
+          return `<div class="card">
+            <div class="flex-between mb-12"><strong>${s.avatar} ${esc(s.name)}</strong><span class="badge badge-purple">${m.avg!==null?m.avg+'% Mastery':'No evidence'}</span></div>
+            ${recs.map(r => `<div style="padding:9px;background:var(--school-cream-soft);border-radius:12px;margin-bottom:6px;font-size:0.86rem;"><div><strong>[${esc(r.tier)}]</strong> ${esc(r.text)}</div>${r.status==='pending'?`<button class="btn btn-mint btn-sm mt-12 btn-approve-rec" data-rid="${r.id}" type="button">✅ Approve for Student</button>`:`<span class="badge badge-mint mt-12">Approved ✓</span>`}</div>`).join('') || '<div class="muted" style="font-size:0.84rem;margin-bottom:8px;">No recommendations yet.</div>'}
+            <button class="btn btn-soft btn-sm mt-12 btn-add-tip" data-sid="${s.id}" data-sname="${esc(s.name)}" type="button">💌 Send Custom Tip</button>
+          </div>`;
+        }).join('') || '<div class="card">No students enrolled in ' + esc(cls.name) + ' yet.</div>'}
       </div>
     `;
   }
@@ -1855,11 +2072,14 @@ tr:last-child td { border-bottom: none; }
     const dt = state.ui.attendanceDate || '2026-12-14';
     const dayMap = state.attendance[dt] || {};
     return `
-      <div class="section-header"><h1 class="section-title">📅 Attendance — ${esc(cls.name)}</h1></div>
+      <div class="section-header">
+        <h1 class="section-title">📅 Attendance — ${esc(cls.name)}</h1>
+        <input type="date" class="input" id="attDatePicker" value="${esc(dt)}" style="max-width:190px;">
+      </div>
       <div class="card">
         ${stus.map(s => {
           const st = dayMap[s.id] || 'Present';
-          return `<div class="flex-between" style="padding:10px 0;border-bottom:1.5px solid #f0e8da;"><strong>${s.avatar} ${esc(s.name)}</strong><div class="flex-row"><button class="btn btn-sm ${st==='Present'?'btn-mint':'btn-soft'} btn-att-mark" data-sid="${s.id}" data-st="Present" type="button">✅ Present</button><button class="btn btn-sm ${st==='Absent'?'btn-coral':'btn-soft'} btn-att-mark" data-sid="${s.id}" data-st="Absent" type="button">❌ Absent</button></div></div>`;
+          return `<div class="flex-between" style="padding:10px 0;border-bottom:1.5px solid #f0e8da;"><strong>${s.avatar} ${esc(s.name)}</strong><div class="flex-row"><button class="btn btn-sm ${st==='Present'?'btn-mint':'btn-soft'} btn-att-mark" data-sid="${s.id}" data-st="Present" type="button">✅ Present</button><button class="btn btn-sm ${st==='Late'?'btn-primary':'btn-soft'} btn-att-mark" data-sid="${s.id}" data-st="Late" type="button">⏰ Late</button><button class="btn btn-sm ${st==='Absent'?'btn-coral':'btn-soft'} btn-att-mark" data-sid="${s.id}" data-st="Absent" type="button">❌ Absent</button></div></div>`;
         }).join('') || '<p class="muted">No students enrolled yet.</p>'}
       </div>
     `;
@@ -1868,34 +2088,41 @@ tr:last-child td { border-bottom: none; }
   // ==================== STUDENT PAGES ====================
 
   function renderStudentHome() {
-    const sCls = state.classes.find(c => c.id === session.classId) || state.classes[3];
+    const sCls = state.classes.find(c => c.id === session.classId) || state.classes[0];
     const tips = state.recommendations.filter(r => r.studentId === session.id && r.status === 'approved');
+    const openHwCount = state.assignments.filter(a => isAssignmentVisibleToStudent(a, session) && getStudentAttempts(a.id, session.id).length === 0).length;
     return `
       <section class="hero-banner student-hero">
         <div>
           <span class="badge badge-mint" style="margin-bottom:7px;">${GRADE_META[sCls.grade].emoji} ${esc(sCls.name)}</span>
           <h1 class="hero-title">Hi ${esc(session.name.split(' ')[0])}! Ready to Level Up? 🌟</h1>
-          <p class="hero-sub">You're signed in safely as a Student in <strong>${esc(sCls.name)}</strong>. Check your homework or play Fun Practice!</p>
+          <p class="hero-sub">You're signed in safely in <strong>${esc(sCls.name)}</strong>. You have <strong>${openHwCount}</strong> homework item(s) waiting!</p>
           <div class="flex-row mt-12">
-            <button class="btn btn-primary mobile-full" data-goto="stu_homework" type="button">📝 My Homework</button>
+            <button class="btn btn-primary mobile-full" data-goto="stu_homework" type="button">📝 My Homework (${openHwCount})</button>
             <button class="btn btn-mint mobile-full" data-goto="stu_practice" type="button">🎮 Fun Practice</button>
           </div>
         </div>
         <div style="font-size:3.5rem;" aria-hidden="true">${esc(session.avatar)}🌟</div>
       </section>
-      <div class="card">
-        <h3 style="margin:0 0 10px;font-family:var(--font-display);">💌 Teacher-Approved Tips for You</h3>
-        ${tips.map(r => `<div style="padding:11px;border-radius:14px;background:var(--school-purple-soft);margin-bottom:8px;"><strong>${esc(r.text)}</strong></div>`).join('') || '<p class="muted">No teacher tips yet — keep shining!</p>'}
+      <div class="grid-2">
+        <div class="card">
+          <h3 style="margin:0 0 10px;font-family:var(--font-display);">💌 Teacher-Approved Tips for You</h3>
+          ${tips.map(r => `<div style="padding:11px;border-radius:14px;background:var(--school-purple-soft);margin-bottom:8px;"><strong>${esc(r.text)}</strong><div class="muted" style="font-size:0.76rem;margin-top:4px;">From ${esc(r.approvedBy || 'Your Teacher')}</div></div>`).join('') || '<p class="muted">No teacher tips yet — keep shining!</p>'}
+        </div>
+        <div class="card">
+          <h3 style="margin:0 0 10px;font-family:var(--font-display);">📢 School Notices</h3>
+          ${state.notices.map(n => `<div style="padding:11px;border-radius:14px;background:var(--school-yellow-soft);margin-bottom:8px;"><strong>${esc(n.title)}</strong><div style="font-size:0.84rem;margin-top:4px;">${esc(n.body)}</div><div class="muted" style="font-size:0.74rem;margin-top:4px;">${esc(n.date)} · ${esc(n.from)}</div></div>`).join('') || '<p class="muted">No notices right now.</p>'}
+        </div>
       </div>
     `;
   }
 
   function renderStudentLessons() {
-    const sCls = state.classes.find(c => c.id === session.classId) || state.classes[3];
+    const sCls = state.classes.find(c => c.id === session.classId) || state.classes[0];
     const ls = state.lessons.filter(l => Number(l.grade) === Number(sCls.grade));
     return `
       <div class="section-header"><h1 class="section-title">📖 Fun Lessons — ${esc(sCls.name)}</h1></div>
-      <div class="grid-3">${ls.map((l,i) => `<div class="class-card grade-${(i%5)+1}"><span class="badge" style="background:rgba(255,255,255,0.88);width:fit-content;">${esc(l.subject)}</span><h3 style="margin:4px 0;font-family:var(--font-display);">${esc(l.title)}</h3><div class="muted" style="font-size:0.84rem;">${esc(l.objective)}</div></div>`).join('') || '<div class="card">No lessons yet!</div>'}</div>
+      <div class="grid-3">${ls.map((l,i) => `<div class="class-card grade-${(i%5)+1}"><span class="badge" style="background:rgba(255,255,255,0.88);width:fit-content;">${esc(l.subject)} · ${esc(l.duration)}</span><h3 style="margin:4px 0;font-family:var(--font-display);">${esc(l.title)}</h3><div class="muted" style="font-size:0.84rem;">${esc(l.objective)}</div>${l.content ? `<div style="margin-top:8px;font-size:0.82rem;white-space:pre-line;background:rgba(255,255,255,0.7);padding:8px;border-radius:10px;">${esc(l.content)}</div>` : ''}</div>`).join('') || '<div class="card">No lessons yet!</div>'}</div>
     `;
   }
 
@@ -1905,13 +2132,29 @@ tr:last-child td { border-bottom: none; }
       <div class="section-header"><h1 class="section-title">📝 My Homework</h1></div>
       <div class="grid-2">${vis.map(a => {
         const atts = getStudentAttempts(a.id, session.id);
-        return `<div class="card"><span class="badge badge-blue mb-12">${esc(a.subject)}</span><h3 style="margin:0 0 6px;font-family:var(--font-display);">${esc(a.title)}</h3><p class="muted" style="font-size:0.86rem;">${esc(a.instructions)}</p>${canStudentRetry(a, session.id) ? `<button class="btn btn-primary btn-sm mobile-full btn-start-hw" data-aid="${a.id}" type="button">${atts.length ? '🔁 Retry Homework' : '🚀 Start Homework'}</button>` : '<span class="badge badge-mint">Completed ✓</span>'}</div>`;
+        const latest = atts[0];
+        const canTry = canStudentRetry(a, session.id);
+        return `
+          <div class="card">
+            <div class="flex-between mb-12">
+              <span class="badge badge-blue">${esc(a.subject)}</span>
+              ${latest ? `<span class="badge ${latest.status==='Graded'?'badge-mint':'badge-yellow'}">${latest.status==='Graded'?'🏅 Graded':'✅ Submitted'} · ${latest.finalScore}/${latest.maxScore}</span>` : '<span class="badge badge-coral">New</span>'}
+            </div>
+            <h3 style="margin:0 0 6px;font-family:var(--font-display);">${esc(a.title)}</h3>
+            <p class="muted" style="font-size:0.86rem;margin:0 0 8px;">${esc(a.instructions)}</p>
+            <div class="muted" style="font-size:0.8rem;margin-bottom:10px;">📅 Due: ${esc(a.dueDate)} · Attempts: ${atts.length}/${a.retryPolicy==='unlimited'?'∞':getMaxAttempts(a.retryPolicy)}</div>
+            ${latest && latest.teacherNote ? `<div style="background:var(--school-mint-soft);padding:8px 10px;border-radius:11px;font-size:0.83rem;margin-bottom:10px;">💬 <strong>Teacher:</strong> ${esc(latest.teacherNote)}</div>` : ''}
+            <div class="flex-row">
+              ${canTry ? `<button class="btn btn-primary btn-sm btn-start-hw" data-aid="${a.id}" type="button">${atts.length ? '🔁 Retry Homework' : '🚀 Start Homework'}</button>` : '<span class="badge badge-mint">All Attempts Used ✓</span>'}
+              ${latest ? `<button class="btn btn-soft btn-sm btn-view-hw-res" data-aid="${a.id}" type="button">🔍 Review Answers</button>` : ''}
+            </div>
+          </div>`;
       }).join('') || '<div class="card">No homework assigned right now!</div>'}</div>
     `;
   }
 
   function renderStudentPractice() {
-    const sCls = state.classes.find(c => c.id === session.classId) || state.classes[3];
+    const sCls = state.classes.find(c => c.id === session.classId) || state.classes[0];
     let qs = state.questions.filter(q => Number(q.grade) === Number(sCls.grade) && q.options && q.options.length);
     if (!qs.length) qs = state.questions.filter(q => q.options && q.options.length);
     const q = qs[state.ui.practiceIdx % qs.length];
@@ -1932,12 +2175,18 @@ tr:last-child td { border-bottom: none; }
 
   function renderStudentProgress() {
     const m = getStudentMastery(session.id);
+    const st = getStudentStats(session.id);
+    const mySubs = state.submissions.filter(s => s.studentId === session.id);
     return `
       <div class="section-header"><h1 class="section-title">🏆 My Progress</h1></div>
       <div class="grid-3">
-        <div class="kpi-card kpi-yellow"><div class="kpi-label">Fun Stars</div><div class="kpi-val">⭐ ${state.studentStars}</div></div>
+        <div class="kpi-card kpi-yellow"><div class="kpi-label">Fun Stars</div><div class="kpi-val">⭐ ${st.stars}</div></div>
         <div class="kpi-card kpi-mint"><div class="kpi-label">Homework Mastery</div><div class="kpi-val">${m.avg!==null?m.avg+'%':'—'}</div></div>
-        <div class="kpi-card kpi-purple"><div class="kpi-label">Badges</div><div class="kpi-val">${state.studentBadges.length}</div></div>
+        <div class="kpi-card kpi-purple"><div class="kpi-label">Completed Homework</div><div class="kpi-val">${mySubs.length}</div></div>
+      </div>
+      <div class="card">
+        <h3 style="margin:0 0 10px;font-family:var(--font-display);">🏅 My Badges</h3>
+        <div class="flex-row">${st.badges.map(b => `<span class="badge badge-yellow" style="font-size:0.86rem;padding:6px 12px;">${esc(b)}</span>`).join('')}</div>
       </div>
     `;
   }
@@ -1949,32 +2198,43 @@ tr:last-child td { border-bottom: none; }
     c.querySelectorAll('[data-goto]').forEach(b => { b.onclick = () => { state.ui.page = b.dataset.goto; if (b.dataset.qtab) state.ui.qbankTab = b.dataset.qtab; saveData(); renderApp(); }; });
     c.querySelectorAll('.btn-copy-code').forEach(b => { b.onclick = () => copyText(b.dataset.code); });
 
+    const btnPostNotice = document.getElementById('btnPostNotice');
+    if (btnPostNotice) btnPostNotice.onclick = () => {
+      openModal('📢 Post School Notice', `
+        <div class="form-grid">
+          <div class="field full"><label>Notice Title</label><input class="input" id="notTitle" placeholder="e.g., Sports Day This Friday!"></div>
+          <div class="field full"><label>Message</label><textarea class="textarea" id="notBody" placeholder="Details for students and parents..."></textarea></div>
+        </div>
+        <div class="mt-18"><button class="btn btn-primary mobile-full" id="mSaveNotice" type="button">📢 Publish Notice</button></div>
+      `, 520);
+      document.getElementById('mSaveNotice').onclick = () => {
+        const title = document.getElementById('notTitle').value.trim();
+        const body = document.getElementById('notBody').value.trim();
+        if (!title || !body) return toast('Enter both title and message', 'warn');
+        const n = { id: uid('not'), title, date: new Date().toISOString().slice(0, 10), from: session.name, body };
+        state.notices.unshift(n); saveData(); pushNoticeToCloud(n); closeModal(); renderApp(); toast('School notice published!');
+      };
+    };
+
     const btnRotateTeacher = document.getElementById('btnRotateTeacherCode');
     if (btnRotateTeacher) btnRotateTeacher.onclick = () => {
       state.teacherInviteCode = randomCode('LVL-TCH');
-      saveData();
-      pushTeacherInviteCode(state.teacherInviteCode);
-      renderApp();
-      toast('New Teacher Invite Code active: ' + state.teacherInviteCode);
+      saveData(); pushTeacherInviteCode(state.teacherInviteCode); renderApp();
+      toast('New Teacher Invite Code: ' + state.teacherInviteCode);
     };
     const btnCustomTch = document.getElementById('btnSetCustomTeacherCode');
     if (btnCustomTch) btnCustomTch.onclick = () => {
       const val = (document.getElementById('customTeacherCodeInp').value || '').trim().toUpperCase().replace(/[^A-Z0-9-]/g, '');
       if (val.length < 4) return toast('Enter a code with at least 4 letters/numbers', 'warn');
-      state.teacherInviteCode = val;
-      saveData();
-      pushTeacherInviteCode(val);
-      renderApp();
-      toast('Saved custom Teacher Invite Code: ' + val);
+      state.teacherInviteCode = val; saveData(); pushTeacherInviteCode(val); renderApp();
+      toast('Saved Teacher Invite Code: ' + val);
     };
     c.querySelectorAll('.btn-rotate-cls-code').forEach(b => {
       b.onclick = () => {
         const cls = state.classes.find(x => x.id === b.dataset.cid);
         if (!cls) return;
         cls.joinCode = randomCode('CLS' + cls.grade);
-        saveData();
-        pushClassCode(cls);
-        renderApp();
+        saveData(); pushClassCode(cls); renderApp();
         toast(`New join code for ${cls.name}: ${cls.joinCode}`);
       };
     });
@@ -1985,53 +2245,56 @@ tr:last-child td { border-bottom: none; }
       renderApp();
     };
     const btnRefHw = document.getElementById('btnRefreshHwLive');
-    if (btnRefHw) btnRefHw.onclick = async () => {
-      await pullCloudData(true);
-      renderApp();
-      toast('Live homework progress refreshed!');
-    };
+    if (btnRefHw) btnRefHw.onclick = async () => { await pullCloudData(true); renderApp(); toast('Live homework progress refreshed!'); };
+
     const btnCreateHw = document.getElementById('btnCreateHomework');
     if (btnCreateHw) btnCreateHw.onclick = () => {
       const cls = getActiveClass();
       const clsQs = state.questions.filter(q => Number(q.grade) === Number(cls.grade));
       const pool = clsQs.length ? clsQs : state.questions.slice(0, 6);
+      const stus = getStudentsInClass(cls.id);
       openModal('➕ Assign Homework — ' + cls.name, `
         <div class="form-grid">
           <div class="field full"><label>Homework Title</label><input class="input" id="hwTitleInp" placeholder="e.g., Fractions Practice Sheet"></div>
           <div class="field"><label>Subject</label><select class="select" id="hwSubjInp"><option>Math</option><option>EVS</option><option>English</option><option>Hindi</option></select></div>
           <div class="field"><label>Due Date</label><input type="date" class="input" id="hwDueInp" value="2026-12-22"></div>
+          <div class="field"><label>Retry Policy</label><select class="select" id="hwRetryInp"><option value="1">1 Attempt Only</option><option value="2" selected>Up to 2 Attempts</option><option value="unlimited">Unlimited Retries</option></select></div>
+          <div class="field"><label>Assign To</label><select class="select" id="hwTargetMode"><option value="class">Whole Class (${stus.length})</option><option value="selected">Selected Students</option></select></div>
+          <div class="field full hidden" id="hwStuPickerWrap">
+            <label>Choose Students</label>
+            <div style="display:flex;flex-wrap:wrap;gap:8px;padding:8px;border:1.5px solid var(--school-border);border-radius:12px;">
+              ${stus.map(s => `<label style="font-size:0.84rem;"><input type="checkbox" class="hw-stu-chk" value="${s.id}" checked> ${s.avatar} ${esc(s.name)}</label>`).join('') || '<span class="muted">No students yet</span>'}
+            </div>
+          </div>
           <div class="field full"><label>Instructions</label><input class="input" id="hwInstInp" placeholder="Complete all questions carefully!"></div>
           <div class="field full">
             <label>Select Questions (${pool.length} available)</label>
             <div style="max-height:170px;overflow:auto;border:1.5px solid var(--school-border);border-radius:12px;padding:8px;background:var(--school-cream-soft);">
-              ${pool.slice(0, 10).map((q, idx) => `<label style="display:flex;gap:8px;align-items:flex-start;margin-bottom:6px;font-size:0.84rem;"><input type="checkbox" class="hw-q-chk" value="${q.id}" ${idx < 3 ? 'checked' : ''}> <span><strong>[${esc(q.subject)}]</strong> ${esc(q.prompt.slice(0, 80))}</span></label>`).join('')}
+              ${pool.slice(0, 15).map((q, idx) => `<label style="display:flex;gap:8px;align-items:flex-start;margin-bottom:6px;font-size:0.84rem;"><input type="checkbox" class="hw-q-chk" value="${q.id}" ${idx < 3 ? 'checked' : ''}> <span><strong>[${esc(q.subject)}]</strong> ${esc(q.prompt.slice(0, 80))}</span></label>`).join('')}
             </div>
           </div>
         </div>
         <div class="mt-18"><button class="btn btn-primary mobile-full" id="mPublishHw" type="button">🚀 Publish Homework to ${esc(cls.name)}</button></div>
-      `, 580);
+      `, 620);
+      const modeSel = document.getElementById('hwTargetMode');
+      modeSel.onchange = () => document.getElementById('hwStuPickerWrap').classList.toggle('hidden', modeSel.value !== 'selected');
       document.getElementById('mPublishHw').onclick = () => {
         const title = document.getElementById('hwTitleInp').value.trim();
         if (!title) return toast('Enter a homework title', 'warn');
         const qIds = Array.from(document.querySelectorAll('.hw-q-chk:checked')).map(el => el.value);
         if (!qIds.length) return toast('Select at least 1 question', 'warn');
+        const qSnap = qIds.map(id => state.questions.find(q => q.id === id)).filter(Boolean);
+        const tMode = modeSel.value;
+        const tIds = tMode === 'selected' ? Array.from(document.querySelectorAll('.hw-stu-chk:checked')).map(el => el.value) : [];
         const newHw = {
-          id: uid('asg'),
-          classId: cls.id,
-          subject: document.getElementById('hwSubjInp').value,
-          title,
-          instructions: document.getElementById('hwInstInp').value.trim() || 'Answer every question carefully.',
-          dueDate: document.getElementById('hwDueInp').value || '2026-12-22',
-          retryPolicy: 'once',
-          targetIds: [],
-          questionIds: qIds
+          id: uid('asg'), classId: cls.id, subject: document.getElementById('hwSubjInp').value,
+          title, instructions: document.getElementById('hwInstInp').value.trim() || 'Answer every question carefully.',
+          dueDate: document.getElementById('hwDueInp').value || '2026-12-22', published: true,
+          retryPolicy: document.getElementById('hwRetryInp').value, targetMode: tMode, targetStudentIds: tIds,
+          questionIds: qIds, questionsSnapshot: qSnap
         };
-        state.assignments.unshift(newHw);
-        saveData();
-        pushAssignmentToCloud(newHw);
-        closeModal();
-        renderApp();
-        toast(`Published "${title}" to ${cls.name}!`);
+        state.assignments.unshift(newHw); saveData(); pushAssignmentToCloud(newHw);
+        closeModal(); renderApp(); toast(`Published "${title}" to ${cls.name}!`);
       };
     };
 
@@ -2043,7 +2306,7 @@ tr:last-child td { border-bottom: none; }
           <div class="field full"><label>Class Name</label><input class="input" id="nClsName" placeholder="e.g., Class 4B — Explorers"></div>
           <div class="field"><label>Grade</label><select class="select" id="nClsGrade">${[1,2,3,4,5].map(g=>`<option value="${g}" ${g===4?'selected':''}>Class ${g}</option>`).join('')}</select></div>
         </div>
-        <div class="mt-18"><button class="btn btn-primary mobile-full" id="mCreateCls" type="button">✨ Create Class & Join Code</button></div>
+        <div class="mt-18"><button class="btn btn-primary mobile-full" id="mCreateCls" type="button">✨ Create Class &amp; Join Code</button></div>
       `, 480);
       document.getElementById('mCreateCls').onclick = () => {
         const name = document.getElementById('nClsName').value.trim();
@@ -2056,7 +2319,73 @@ tr:last-child td { border-bottom: none; }
 
     c.querySelectorAll('[data-stab]').forEach(b => { b.onclick = () => { state.ui.syllabusTab = b.dataset.stab; saveData(); renderApp(); }; });
     c.querySelectorAll('.btn-cycle-ch').forEach(b => { b.onclick = () => { const ch = state.chapters.find(x=>x.id===b.dataset.chid); if (!ch) return; const o=['Not Started','In Progress','Completed']; ch.status=o[(o.indexOf(ch.status)+1)%3]; saveData(); renderApp(); }; });
+    const btnAddLesson = document.getElementById('btnAddLesson');
+    if (btnAddLesson) btnAddLesson.onclick = () => {
+      const cls = getActiveClass();
+      openModal('🧑‍🏫 Add Fun Lesson — Class ' + cls.grade, `
+        <div class="form-grid">
+          <div class="field full"><label>Lesson Title</label><input class="input" id="lesT" placeholder="e.g., Fractions with Pizza Slices"></div>
+          <div class="field"><label>Subject</label><select class="select" id="lesS"><option>Math</option><option>EVS</option><option>English</option><option>Hindi</option></select></div>
+          <div class="field"><label>Duration</label><input class="input" id="lesD" value="30 mins"></div>
+          <div class="field full"><label>Objective</label><input class="input" id="lesO" placeholder="What students will learn"></div>
+          <div class="field full"><label>Activity Steps</label><textarea class="textarea" id="lesC" placeholder="1. Step one..."></textarea></div>
+        </div>
+        <div class="mt-18"><button class="btn btn-purple mobile-full" id="mSaveLes" type="button">💾 Publish Lesson</button></div>
+      `, 560);
+      document.getElementById('mSaveLes').onclick = () => {
+        const title = document.getElementById('lesT').value.trim(); if (!title) return toast('Enter lesson title', 'warn');
+        const les = { id: uid('les'), grade: cls.grade, subject: document.getElementById('lesS').value, title, outcome: 'NCERT', duration: document.getElementById('lesD').value.trim() || '30 mins', objective: document.getElementById('lesO').value.trim(), content: document.getElementById('lesC').value.trim() };
+        state.lessons.unshift(les); saveData(); pushLessonToCloud(les); closeModal(); renderApp(); toast('Lesson published to students!');
+      };
+    };
+
     c.querySelectorAll('[data-qtab]').forEach(b => { b.onclick = () => { state.ui.qbankTab = b.dataset.qtab; saveData(); renderApp(); }; });
+    const openQuestionModal = (existing) => {
+      const cls = getActiveClass();
+      const q = existing || { grade: cls.grade, subject: 'Math', type: 'MCQ', marks: 1, prompt: '', options: ['', '', '', ''], answer: '', explanation: '' };
+      openModal(existing ? '✏️ Edit Question' : '➕ Add Question to Bank', `
+        <div class="form-grid">
+          <div class="field"><label>Subject</label><select class="select" id="qSubj">${['Math','EVS','English','Hindi'].map(s=>`<option ${q.subject===s?'selected':''}>${s}</option>`).join('')}</select></div>
+          <div class="field"><label>Type</label><select class="select" id="qType">${['MCQ','True/False','Short Answer'].map(t=>`<option ${q.type===t?'selected':''}>${t}</option>`).join('')}</select></div>
+          <div class="field full"><label>Question Prompt</label><textarea class="textarea" id="qPrompt" style="min-height:80px;">${esc(q.prompt)}</textarea></div>
+          <div class="field full"><label>Options (comma-separated for MCQ, leave blank for Short Answer)</label><input class="input" id="qOpts" value="${esc((q.options||[]).join(', '))}" placeholder="e.g., 2/8, 4/8, 5/8, 6/8"></div>
+          <div class="field"><label>Correct Answer</label><input class="input" id="qAns" value="${esc(q.answer)}"></div>
+          <div class="field"><label>Marks</label><input type="number" class="input" id="qMarks" value="${q.marks||1}" min="1" max="10"></div>
+          <div class="field full"><label>Explanation</label><input class="input" id="qExp" value="${esc(q.explanation||'')}" placeholder="Why this answer is correct"></div>
+        </div>
+        <div class="mt-18"><button class="btn btn-mint mobile-full" id="mSaveQ" type="button">💾 Save Question</button></div>
+      `, 580);
+      document.getElementById('mSaveQ').onclick = () => {
+        const prompt = document.getElementById('qPrompt').value.trim();
+        const answer = document.getElementById('qAns').value.trim();
+        if (!prompt || !answer) return toast('Enter both question and answer', 'warn');
+        const type = document.getElementById('qType').value;
+        const rawOpts = document.getElementById('qOpts').value.split(',').map(x => x.trim()).filter(Boolean);
+        const options = type === 'True/False' ? ['True', 'False'] : type === 'Short Answer' ? [] : rawOpts;
+        const obj = {
+          id: existing ? existing.id : uid('q'), grade: cls.grade, subject: document.getElementById('qSubj').value,
+          type, difficulty: 'Medium', marks: Number(document.getElementById('qMarks').value) || 1,
+          competency: 'NCERT', prompt, options, answer, explanation: document.getElementById('qExp').value.trim()
+        };
+        if (existing) Object.assign(existing, obj);
+        else state.questions.unshift(obj);
+        saveData(); pushQuestionToCloud(obj); closeModal(); renderApp(); toast(existing ? 'Question updated!' : 'Question added to bank!');
+      };
+    };
+    const btnAddQ = document.getElementById('btnAddQuestion');
+    if (btnAddQ) btnAddQ.onclick = () => openQuestionModal(null);
+    c.querySelectorAll('.btn-edit-q').forEach(b => { b.onclick = () => { const q = state.questions.find(x => x.id === b.dataset.qid); if (q) openQuestionModal(q); }; });
+    c.querySelectorAll('.btn-del-q').forEach(b => { b.onclick = () => { state.questions = state.questions.filter(x => x.id !== b.dataset.qid); saveData(); deleteQuestionFromCloud(b.dataset.qid); renderApp(); toast('Question deleted'); }; });
+
+    const notesFileInp = document.getElementById('notesFileInput');
+    if (notesFileInp) notesFileInp.onchange = (e) => {
+      const f = e.target.files && e.target.files[0];
+      if (!f) return;
+      if (f.size > 5 * 1024 * 1024) return toast('File too large (max 5 MB)', 'warn');
+      const reader = new FileReader();
+      reader.onload = () => { state.ui.notesText = String(reader.result || '').slice(0, 15000); saveData(); renderApp(); toast('Loaded notes from ' + f.name); };
+      reader.readAsText(f);
+    };
     c.querySelectorAll('.btn-load-sample').forEach(b => { b.onclick = () => { const sn = SAMPLE_NOTES.find(x=>x.id===b.dataset.sid); if(sn){ state.ui.notesText=sn.text; saveData(); renderApp(); } }; });
     const btnGen = document.getElementById('btnGenerateQA');
     if (btnGen) btnGen.onclick = () => {
@@ -2070,37 +2399,91 @@ tr:last-child td { border-bottom: none; }
     const btnSaveDrafts = document.getElementById('btnSaveDrafts');
     if (btnSaveDrafts) btnSaveDrafts.onclick = () => {
       const cls = getActiveClass();
-      state.ui.generatedDrafts.forEach(d => state.questions.unshift({ id: uid('q'), grade: cls.grade, subject: 'Math', type: d.type, difficulty: 'Easy', marks: 1, competency: 'Notes', prompt: d.prompt, options: d.type==='True/False'?['True','False']:[], answer: d.answer, explanation: 'From teacher notes.' }));
+      state.ui.generatedDrafts.forEach(d => {
+        const q = { id: uid('q'), grade: cls.grade, subject: 'Math', type: d.type, difficulty: 'Easy', marks: 1, competency: 'Notes', prompt: d.prompt, options: d.type==='True/False'?['True','False']:[], answer: d.answer, explanation: 'From teacher notes.' };
+        state.questions.unshift(q);
+        pushQuestionToCloud(q);
+      });
       state.ui.generatedDrafts = []; state.ui.qbankTab = 'bank'; saveData(); renderApp(); toast('Saved to Question Bank!');
     };
 
-    c.querySelectorAll('.btn-save-task-upd').forEach(b => { b.onclick = () => { const t = state.adminTasks.find(x=>x.id===b.dataset.tid); if(!t) return; t.status = c.querySelector(`.task-status-sel[data-tid="${t.id}"]`).value; t.teacherNote = c.querySelector(`.task-note-inp[data-tid="${t.id}"]`).value; saveData(); renderApp(); toast('Updated task!'); }; });
-    c.querySelectorAll('.btn-verify-admtask').forEach(b => { b.onclick = () => { const t = state.adminTasks.find(x=>x.id===b.dataset.tid); if(t){ t.verified=true; saveData(); renderApp(); toast('Verified!'); } }; });
-    c.querySelectorAll('.btn-del-admtask').forEach(b => { b.onclick = () => { state.adminTasks = state.adminTasks.filter(x=>x.id!==b.dataset.tid); saveData(); renderApp(); }; });
+    c.querySelectorAll('.btn-save-task-upd').forEach(b => {
+      b.onclick = () => {
+        const t = state.adminTasks.find(x=>x.id===b.dataset.tid); if(!t) return;
+        t.status = c.querySelector(`.task-status-sel[data-tid="${t.id}"]`).value;
+        t.teacherNote = c.querySelector(`.task-note-inp[data-tid="${t.id}"]`).value;
+        saveData(); pushAdminTaskToCloud(t); renderApp(); toast('Updated task!');
+      };
+    });
+    c.querySelectorAll('.btn-verify-admtask').forEach(b => { b.onclick = () => { const t = state.adminTasks.find(x=>x.id===b.dataset.tid); if(t){ t.verified=true; saveData(); pushAdminTaskToCloud(t); renderApp(); toast('Verified!'); } }; });
+    c.querySelectorAll('.btn-del-admtask').forEach(b => { b.onclick = () => { state.adminTasks = state.adminTasks.filter(x=>x.id!==b.dataset.tid); saveData(); deleteAdminTaskFromCloud(b.dataset.tid); renderApp(); }; });
     const btnNewAT = document.getElementById('btnNewAdminTask');
     if (btnNewAT) btnNewAT.onclick = () => {
-      openModal('📋 Assign Faculty Task', `<div class="form-grid"><div class="field full"><label>Title</label><input class="input" id="atT"></div><div class="field"><label>Assign To</label><select class="select" id="atU">${getTeachers().map(t=>`<option value="${t.id}">${esc(t.name)}</option>`).join('')}</select></div><div class="field"><label>Due Date</label><input type="date" class="input" id="atD" value="2026-12-24"></div></div><div class="mt-18"><button class="btn btn-purple mobile-full" id="mSaveAT" type="button">🚀 Assign</button></div>`, 500);
+      const tchs = getTeachers();
+      if (!tchs.length) return toast('No teachers registered yet. Share the Teacher Invite Code first!', 'warn');
+      openModal('📋 Assign Faculty Task', `<div class="form-grid"><div class="field full"><label>Title</label><input class="input" id="atT"></div><div class="field"><label>Assign To</label><select class="select" id="atU">${tchs.map(t=>`<option value="${t.id}">${esc(t.name)}</option>`).join('')}</select></div><div class="field"><label>Due Date</label><input type="date" class="input" id="atD" value="2026-12-24"></div></div><div class="mt-18"><button class="btn btn-purple mobile-full" id="mSaveAT" type="button">🚀 Assign</button></div>`, 500);
       document.getElementById('mSaveAT').onclick = () => {
         const title = document.getElementById('atT').value.trim(); if(!title) return;
-        state.adminTasks.unshift({ id: uid('at'), title, assignedTo: document.getElementById('atU').value, priority: 'Medium', dueDate: document.getElementById('atD').value, status: 'Pending', verified: false, details: '', teacherNote: '' });
-        saveData(); closeModal(); renderApp(); toast('Task assigned!');
+        const nt = { id: uid('at'), title, assignedTo: document.getElementById('atU').value, priority: 'Medium', dueDate: document.getElementById('atD').value, status: 'Pending', verified: false, details: '', teacherNote: '' };
+        state.adminTasks.unshift(nt); saveData(); pushAdminTaskToCloud(nt); closeModal(); renderApp(); toast('Task assigned!');
       };
     };
 
-    c.querySelectorAll('.btn-approve-grade').forEach(b => { b.onclick = () => { const s = state.submissions.find(x=>x.id===b.dataset.subid); if(!s) return; s.finalScore = Number(c.querySelector(`.sub-score-inp[data-subid="${s.id}"]`).value); s.status='Graded'; saveData(); renderApp(); toast('Grade finalized!'); }; });
-    c.querySelectorAll('.btn-approve-rec').forEach(b => { b.onclick = () => { const r = state.recommendations.find(x=>x.id===b.dataset.rid); if(r){ r.status='approved'; r.approvedBy=session.name; saveData(); renderApp(); toast('Approved for student!'); } }; });
-    c.querySelectorAll('.btn-att-mark').forEach(b => { b.onclick = () => { const dt=state.ui.attendanceDate||'2026-12-14'; if(!state.attendance[dt]) state.attendance[dt]={}; state.attendance[dt][b.dataset.sid]=b.dataset.st; saveData(); renderApp(); }; });
+    c.querySelectorAll('.btn-approve-grade').forEach(b => {
+      b.onclick = () => {
+        const s = state.submissions.find(x=>x.id===b.dataset.subid); if(!s) return;
+        const stu = state.authAccounts.find(u => u.id === s.studentId) || { name: s.studentName || 'Student' };
+        s.finalScore = Number(c.querySelector(`.sub-score-inp[data-subid="${s.id}"]`).value);
+        s.teacherNote = (c.querySelector(`.sub-note-inp[data-subid="${s.id}"]`) || {}).value || '';
+        s.status = 'Graded';
+        const pct = s.maxScore ? Math.round((s.finalScore / s.maxScore) * 100) : 0;
+        if (pct < 60 && !state.recommendations.some(r => r.studentId === s.studentId && r.status === 'pending')) {
+          const rec = { id: uid('rec'), studentId: s.studentId, tier: 'Remediation', competency: 'Homework Review', text: `Review the missed questions with extra guided practice (${pct}% score).`, status: 'pending', approvedBy: '' };
+          state.recommendations.unshift(rec); pushRecommendationToCloud(rec);
+        } else if (pct >= 85 && !state.recommendations.some(r => r.studentId === s.studentId && r.tier === 'Enrichment')) {
+          const rec = { id: uid('rec'), studentId: s.studentId, tier: 'Enrichment', competency: 'Challenge', text: `Awesome ${pct}% score! Try a bonus puzzle challenge next.`, status: 'pending', approvedBy: '' };
+          state.recommendations.unshift(rec); pushRecommendationToCloud(rec);
+        }
+        saveData();
+        pushHomeworkProgress(s.assignmentId, 'graded', { studentId: s.studentId, studentName: stu.name, attempt: s.attempt, autoScore: s.autoScore, finalScore: s.finalScore, maxScore: s.maxScore, answers: s.answers, teacherNote: s.teacherNote });
+        renderApp(); toast('Grade & feedback synced to student!');
+      };
+    });
+
+    c.querySelectorAll('.btn-approve-rec').forEach(b => { b.onclick = () => { const r = state.recommendations.find(x=>x.id===b.dataset.rid); if(r){ r.status='approved'; r.approvedBy=session.name; saveData(); pushRecommendationToCloud(r); renderApp(); toast('Approved & sent to student!'); } }; });
+    c.querySelectorAll('.btn-add-tip').forEach(b => {
+      b.onclick = () => {
+        openModal('💌 Send Tip to ' + b.dataset.sname, `<div class="field mb-12"><label>Message</label><textarea class="textarea" id="tipTxt" placeholder="Great job on fractions! Practice 5 more word problems..."></textarea></div><button class="btn btn-mint mobile-full" id="mSendTip" type="button">🚀 Send Tip</button>`, 480);
+        document.getElementById('mSendTip').onclick = () => {
+          const text = document.getElementById('tipTxt').value.trim(); if (!text) return;
+          const rec = { id: uid('rec'), studentId: b.dataset.sid, tier: 'Teacher Tip', competency: 'Guidance', text, status: 'approved', approvedBy: session.name };
+          state.recommendations.unshift(rec); saveData(); pushRecommendationToCloud(rec); closeModal(); renderApp(); toast('Tip sent to ' + b.dataset.sname + '!');
+        };
+      };
+    });
+
+    const attPicker = document.getElementById('attDatePicker');
+    if (attPicker) attPicker.onchange = () => { state.ui.attendanceDate = attPicker.value; saveData(); renderApp(); };
+    c.querySelectorAll('.btn-att-mark').forEach(b => {
+      b.onclick = () => {
+        const dt = state.ui.attendanceDate || '2026-12-14';
+        if (!state.attendance[dt]) state.attendance[dt] = {};
+        state.attendance[dt][b.dataset.sid] = b.dataset.st;
+        saveData(); pushAttendanceToCloud(dt, getActiveClass().id, b.dataset.sid, b.dataset.st); renderApp();
+      };
+    });
 
     c.querySelectorAll('.btn-start-hw').forEach(b => {
       b.onclick = () => {
         const a = state.assignments.find(x=>x.id===b.dataset.aid); if(!a) return;
-        const qs = a.questionIds.map(id=>state.questions.find(q=>q.id===id)).filter(Boolean);
+        const qs = getQuestionsForAssignment(a);
+        if (!qs.length) return toast('No questions found in this homework.', 'warn');
         pushHomeworkProgress(a.id, 'in_progress', { answeredCount: 0, totalQuestions: qs.length });
-        openModal('📝 ' + a.title, qs.map((q,i)=>`<div style="margin-bottom:12px;"><strong>Q${i+1}. ${esc(q.prompt)}</strong>${q.options.length?q.options.map(o=>`<label style="display:block;margin-top:4px;"><input type="radio" class="hw-ans-input" name="hw_${q.id}" value="${esc(o)}"> ${esc(o)}</label>`).join(''):`<input class="input hw-txt hw-ans-input" data-qid="${q.id}" style="margin-top:6px;">`}</div>`).join('') + `<button class="btn btn-mint mobile-full" id="mSubHw" type="button">🚀 Submit Homework</button>`, 620);
+        openModal('📝 ' + a.title, qs.map((q,i)=>`<div style="margin-bottom:12px;"><strong>Q${i+1}. ${esc(q.prompt)}</strong>${q.options && q.options.length ? q.options.map(o=>`<label style="display:block;margin-top:4px;"><input type="radio" class="hw-ans-input" name="hw_${q.id}" value="${esc(o)}"> ${esc(o)}</label>`).join('') : `<input class="input hw-txt hw-ans-input" data-qid="${q.id}" style="margin-top:6px;">`}</div>`).join('') + `<button class="btn btn-mint mobile-full" id="mSubHw" type="button">🚀 Submit Homework</button>`, 620);
         const updateLiveCount = () => {
           let done = 0;
           qs.forEach(q => {
-            const v = q.options.length ? (document.querySelector(`input[name="hw_${q.id}"]:checked`)||{}).value||'' : (document.querySelector(`.hw-txt[data-qid="${q.id}"]`)||{}).value||'';
+            const v = q.options && q.options.length ? (document.querySelector(`input[name="hw_${q.id}"]:checked`)||{}).value||'' : (document.querySelector(`.hw-txt[data-qid="${q.id}"]`)||{}).value||'';
             if (v.trim()) done++;
           });
           pushHomeworkProgress(a.id, 'in_progress', { answeredCount: done, totalQuestions: qs.length });
@@ -2108,16 +2491,40 @@ tr:last-child td { border-bottom: none; }
         document.querySelectorAll('.hw-ans-input').forEach(el => { el.addEventListener('change', updateLiveCount); });
         document.getElementById('mSubHw').onclick = () => {
           let sc=0, mx=0; const ans={};
-          qs.forEach(q => { mx += q.marks||1; const v = q.options.length ? (document.querySelector(`input[name="hw_${q.id}"]:checked`)||{}).value||'' : (document.querySelector(`.hw-txt[data-qid="${q.id}"]`)||{}).value||''; ans[q.id]=v; if(v.trim().toLowerCase()===q.answer.trim().toLowerCase()) sc+=q.marks||1; });
-          state.submissions.unshift({ id: uid('sub'), assignmentId: a.id, studentId: session.id, attempt: getStudentAttempts(a.id, session.id).length+1, submittedAt: 'Just now', answers: ans, autoScore: sc, maxScore: mx, finalScore: sc, status: 'Needs Review', teacherNote: '', overrides: [] });
-          pushHomeworkProgress(a.id, 'completed', { answeredCount: qs.length, totalQuestions: qs.length, score: sc, maxScore: mx, answers: ans });
-          state.studentStars += 25; saveData(); closeModal(); renderApp(); toast('Homework submitted! +25 Stars!');
+          qs.forEach(q => { mx += Number(q.marks)||1; const v = q.options && q.options.length ? (document.querySelector(`input[name="hw_${q.id}"]:checked`)||{}).value||'' : (document.querySelector(`.hw-txt[data-qid="${q.id}"]`)||{}).value||''; ans[q.id]=v; if(v.trim().toLowerCase()===String(q.answer).trim().toLowerCase()) sc+=Number(q.marks)||1; });
+          const attempt = getStudentAttempts(a.id, session.id).length + 1;
+          state.submissions.unshift({ id: uid('sub'), assignmentId: a.id, studentId: session.id, studentName: session.name, attempt, submittedAt: 'Just now', answers: ans, autoScore: sc, maxScore: mx, finalScore: sc, status: 'Needs Review', teacherNote: '', overrides: [] });
+          pushHomeworkProgress(a.id, 'completed', { attempt, answeredCount: qs.length, totalQuestions: qs.length, autoScore: sc, finalScore: sc, maxScore: mx, answers: ans });
+          addStudentStars(session.id, 25, '📚 Homework Hero');
+          saveData(); closeModal(); renderApp(); toast(`Homework submitted! Score: ${sc}/${mx} · +25 Stars!`);
         };
       };
     });
+
+    c.querySelectorAll('.btn-view-hw-res').forEach(b => {
+      b.onclick = () => {
+        const a = state.assignments.find(x => x.id === b.dataset.aid); if (!a) return;
+        const sub = getStudentAttempts(a.id, session.id)[0]; if (!sub) return;
+        const qs = getQuestionsForAssignment(a);
+        openModal('🔍 Results — ' + a.title, `
+          <div class="callout callout-mint mb-12"><span>🏆</span><div><strong>Score: ${sub.finalScore}/${sub.maxScore}</strong> (${sub.status})${sub.teacherNote ? `<br>💬 Teacher: ${esc(sub.teacherNote)}` : ''}</div></div>
+          ${qs.map((q, i) => {
+            const given = (sub.answers && sub.answers[q.id]) || '(no answer)';
+            const ok = String(given).trim().toLowerCase() === String(q.answer).trim().toLowerCase();
+            return `<div class="card mb-12" style="padding:12px;background:${ok?'var(--school-mint-soft)':'var(--school-coral-soft)'};">
+              <strong>Q${i+1}. ${esc(q.prompt)}</strong>
+              <div style="margin-top:6px;font-size:0.86rem;">Your Answer: <strong>${esc(given)}</strong> ${ok?'✅':'❌'}</div>
+              ${!ok ? `<div style="font-size:0.86rem;">Correct Answer: <strong>${esc(q.answer)}</strong></div>` : ''}
+              ${q.explanation ? `<div class="muted" style="font-size:0.82rem;margin-top:4px;">🦉 ${esc(q.explanation)}</div>` : ''}
+            </div>`;
+          }).join('')}
+        `, 620);
+      };
+    });
+
     c.querySelectorAll('[data-popt]').forEach(b => { b.onclick = () => { if(state.ui.practiceChecked) return; state.ui.practiceSelected=b.dataset.popt; renderApp(); }; });
     const btnCP = document.getElementById('btnCheckPractice');
-    if (btnCP) btnCP.onclick = () => { state.ui.practiceChecked = true; state.studentStars += 10; saveData(); renderApp(); };
+    if (btnCP) btnCP.onclick = () => { state.ui.practiceChecked = true; addStudentStars(session.id, 10, '🎮 Practice Star'); saveData(); renderApp(); };
     const btnNP = document.getElementById('btnNextPractice');
     if (btnNP) btnNP.onclick = () => { state.ui.practiceIdx++; state.ui.practiceSelected=null; state.ui.practiceChecked=false; saveData(); renderApp(); };
   }
@@ -2134,6 +2541,15 @@ tr:last-child td { border-bottom: none; }
   window.addEventListener('load', async () => {
     initSupabaseClient();
     await ensureDemoHashes();
+    if (session && session.provider === 'supabase' && isCloudConnected()) {
+      try {
+        const { data } = await supabaseClient.auth.getSession();
+        if (!data || !data.session) {
+          saveSession(null);
+          state.ui.authError = 'Your cloud session expired. Please sign in again.';
+        }
+      } catch (e) {}
+    }
     if (isCloudConnected()) {
       await pullCloudData(true);
     }
