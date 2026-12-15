@@ -371,6 +371,177 @@ tr:last-child td { border-bottom: none; }
   .app-shell { display: block; }
   body { background: #fff; }
 }
+
+/* === Calmer Sidebar Sections === */
+.nav-section-lbl {
+  font-size: 0.68rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: #8a8096;
+  padding: 10px 10px 4px;
+  margin-top: 4px;
+}
+.nav-section-lbl:first-child { margin-top: 0; padding-top: 4px; }
+
+/* === Subject Folder Hub === */
+.subj-hub-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.subj-folder-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  text-align: left;
+  width: 100%;
+  padding: 18px 18px 16px;
+  border-radius: 20px;
+  border: 2px solid #ede5d6;
+  background: #fff;
+  cursor: pointer;
+  transition: transform .16s ease, box-shadow .16s ease, border-color .16s ease;
+  font-family: inherit;
+  color: inherit;
+}
+.subj-folder-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 10px 24px rgba(43, 35, 56, 0.08);
+  border-color: #d6c8b2;
+}
+.subj-folder-card.subj-math { background: linear-gradient(145deg, #fffdf9 0%, #eef5ff 100%); border-color: #d3e3fc; }
+.subj-folder-card.subj-evs { background: linear-gradient(145deg, #fffdf9 0%, #eaf9f0 100%); border-color: #c8edd7; }
+.subj-folder-card.subj-english { background: linear-gradient(145deg, #fffdf9 0%, #f5efff 100%); border-color: #dfd1fa; }
+.subj-folder-card.subj-hindi { background: linear-gradient(145deg, #fffdf9 0%, #fff4e4 100%); border-color: #f9dfb8; }
+.subj-folder-icon {
+  width: 46px;
+  height: 46px;
+  border-radius: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.55rem;
+  background: rgba(255,255,255,0.88);
+  box-shadow: 0 3px 8px rgba(43,35,56,0.06);
+}
+.subj-split-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 18px 0 10px;
+  padding-bottom: 6px;
+  border-bottom: 2px dashed #ece3d3;
+}
+.subj-split-title {
+  font-family: var(--font-display);
+  font-size: 1.06rem;
+  margin: 0;
+  color: #2b2338;
+}
+
+/* === LeetCode-Style Monthly Calendar Attendance Grid === */
+.att-month-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px;
+  background: #fffdf9;
+  border: 1.5px solid #ece3d3;
+  border-radius: 16px;
+  margin-bottom: 14px;
+}
+.att-month-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.att-month-label {
+  font-family: var(--font-display);
+  font-size: 1.02rem;
+  min-width: 148px;
+  text-align: center;
+  color: #2b2338;
+}
+.att-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: #5b5366;
+}
+.att-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.att-legend-dot {
+  width: 13px;
+  height: 13px;
+  border-radius: 4px;
+  display: inline-block;
+}
+.att-cal-card {
+  background: #fff;
+  border: 1.5px solid #ece3d3;
+  border-radius: 18px;
+  padding: 15px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.att-cal-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.att-cal-weekdays {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 5px;
+  text-align: center;
+  font-size: 0.7rem;
+  font-weight: 800;
+  color: #8a8096;
+  margin-bottom: 2px;
+}
+.att-cal-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 5px;
+}
+.att-cal-cell {
+  aspect-ratio: 1 / 1;
+  min-height: 28px;
+  max-height: 38px;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.74rem;
+  font-weight: 800;
+  user-select: none;
+  transition: transform .12s ease;
+}
+.att-cal-cell:hover { transform: scale(1.08); }
+.att-cal-cell.empty { background: transparent; pointer-events: none; }
+.att-cal-cell.st-unmarked { background: #f1ece2; color: #9a90a3; }
+.att-cal-cell.st-present { background: #2ea865; color: #ffffff; box-shadow: inset 0 -2px 0 rgba(0,0,0,0.08); }
+.att-cal-cell.st-late { background: #f5b83d; color: #3c2900; box-shadow: inset 0 -2px 0 rgba(0,0,0,0.08); }
+.att-cal-cell.st-absent { background: #e05a6d; color: #ffffff; box-shadow: inset 0 -2px 0 rgba(0,0,0,0.08); }
+.att-cal-cell.is-today { outline: 2.5px solid #2b2338; outline-offset: 1px; }
+
+@media (max-width: 640px) {
+  .subj-hub-grid { grid-template-columns: 1fr; }
+  .att-cal-cell { min-height: 26px; font-size: 0.7rem; border-radius: 7px; }
+}
 </style>
 </head>
 <body>
@@ -1012,13 +1183,46 @@ tr:last-child td { border-bottom: none; }
         { id: 'q4e1', grade: 4, subject: 'English', type: 'MCQ', difficulty: 'Easy', marks: 1, competency: 'E402: Tenses', prompt: 'Choose the correct past tense verb: "Yesterday, Aarav ____ a colorful kite in the park."', options: ['fly', 'flies', 'flew', 'flying'], answer: 'flew', explanation: '"Flew" is the simple past tense of "fly".' },
         { id: 'q4h1', grade: 4, subject: 'Hindi', type: 'MCQ', difficulty: 'Easy', marks: 1, competency: 'H401: विशेषण', prompt: '"बगीचे में सुंदर फूल खिले हैं।" इस वाक्य में विशेषण शब्द कौन-सा है?', options: ['बगीचे', 'सुंदर', 'फूल', 'खिले'], answer: 'सुंदर', explanation: '"सुंदर" फूल की विशेषता बताता है।' },
         { id: 'q4v1', grade: 4, subject: 'EVS', type: 'MCQ', difficulty: 'Easy', marks: 1, competency: 'EVS401: Water Cycle', prompt: 'In the water cycle, what is the process called when water vapour cools to form clouds?', options: ['Evaporation', 'Condensation', 'Filtration', 'Freezing'], answer: 'Condensation', explanation: 'Cooling water vapour turns into droplets during condensation.' },
+        { id: 'q4v2', grade: 4, subject: 'EVS', type: 'MCQ', difficulty: 'Easy', marks: 1, competency: 'EVS402: Plants', prompt: 'Which part of a plant absorbs water and minerals from the soil?', options: ['Leaves', 'Roots', 'Flowers', 'Stem'], answer: 'Roots', explanation: 'Roots hold the plant firmly and absorb water and minerals from the soil.' },
+        { id: 'q4v3', grade: 4, subject: 'EVS', type: 'True/False', difficulty: 'Easy', marks: 1, competency: 'EVS401: Water Cycle', prompt: 'True or False: Boiling water kills harmful germs and makes it safer to drink.', options: ['True', 'False'], answer: 'True', explanation: 'Boiling water for a few minutes kills disease-causing germs.' },
+        { id: 'q4e2', grade: 4, subject: 'English', type: 'MCQ', difficulty: 'Easy', marks: 1, competency: 'E403: Pronouns', prompt: 'Fill in the blank: "Meera loves reading. ____ visits the library every Friday."', options: ['He', 'She', 'They', 'It'], answer: 'She', explanation: '"She" is the correct singular pronoun for Meera.' },
+        { id: 'q4e3', grade: 4, subject: 'English', type: 'MCQ', difficulty: 'Medium', marks: 1, competency: 'E404: Vocabulary', prompt: 'Which word is the opposite (antonym) of "generous"?', options: ['Kind', 'Selfish', 'Happy', 'Brave'], answer: 'Selfish', explanation: '"Selfish" means the opposite of generous.' },
+        { id: 'q4h2', grade: 4, subject: 'Hindi', type: 'MCQ', difficulty: 'Easy', marks: 1, competency: 'H402: विलोम शब्द', prompt: '"प्रकाश" शब्द का सही विलोम (उल्टा) शब्द क्या है?', options: ['उजाला', 'अंधकार', 'सूरज', 'चमक'], answer: 'अंधकार', explanation: 'प्रकाश का विलोम शब्द अंधकार होता है।' },
+        { id: 'q4h3', grade: 4, subject: 'Hindi', type: 'MCQ', difficulty: 'Easy', marks: 1, competency: 'H403: वचन', prompt: '"तितली" शब्द का बहुवचन रूप क्या होगा?', options: ['तितलियाँ', 'तितलिये', 'तितलीयाँ', 'तितलों'], answer: 'तितलियाँ', explanation: 'ईकारांत स्त्रीलिंग शब्दों का बहुवचन "इयाँ" जोड़कर बनता है।' },
+        { id: 'q4m4', grade: 4, subject: 'Math', type: 'MCQ', difficulty: 'Easy', marks: 1, competency: 'M404: Time & Clocks', prompt: 'A school assembly starts at 8:15 AM and lasts 35 minutes. What time does it finish?', options: ['8:40 AM', '8:45 AM', '8:50 AM', '9:00 AM'], answer: '8:50 AM', explanation: '15 + 35 = 50 minutes, so the assembly ends at 8:50 AM.' },
+        { id: 'q4m5', grade: 4, subject: 'Math', type: 'MCQ', difficulty: 'Easy', marks: 1, competency: 'M405: Money', prompt: 'Riya buys 3 notebooks at Rs. 25 each and gives a Rs. 100 note. How much change will she get back?', options: ['Rs. 15', 'Rs. 20', 'Rs. 25', 'Rs. 35'], answer: 'Rs. 25', explanation: '3 × 25 = Rs. 75, and 100 − 75 = Rs. 25 change.' },
+        { id: 'q4m6', grade: 4, subject: 'Math', type: 'MCQ', difficulty: 'Medium', marks: 1, competency: 'M406: Division', prompt: 'If 96 crayons are shared equally among 8 art boxes, how many crayons go in each box?', options: ['10', '11', '12', '14'], answer: '12', explanation: '96 ÷ 8 = 12 crayons per box.' },
+        { id: 'q4m7', grade: 4, subject: 'Math', type: 'MCQ', difficulty: 'Medium', marks: 1, competency: 'M402: Geometry', prompt: 'How many right angles does a square have?', options: ['2', '3', '4', '6'], answer: '4', explanation: 'Every corner of a square forms a 90-degree right angle, making 4 right angles.' },
+        { id: 'q4v4', grade: 4, subject: 'EVS', type: 'MCQ', difficulty: 'Easy', marks: 1, competency: 'EVS403: Nutrition', prompt: 'Which nutrient helps our body grow and repair muscles?', options: ['Proteins', 'Fats', 'Water', 'Salt'], answer: 'Proteins', explanation: 'Proteins (found in pulses, milk, eggs, and nuts) are body-building foods.' },
+        { id: 'q4v5', grade: 4, subject: 'EVS', type: 'MCQ', difficulty: 'Easy', marks: 1, competency: 'EVS404: Animals', prompt: 'Which animal is known as the "Ship of the Desert" because it can store fat in its hump?', options: ['Horse', 'Camel', 'Elephant', 'Zebra'], answer: 'Camel', explanation: 'Camels are adapted to hot deserts and can travel long distances without water.' },
+        { id: 'q4v6', grade: 4, subject: 'EVS', type: 'MCQ', difficulty: 'Easy', marks: 1, competency: 'EVS405: Solar System', prompt: 'Which planet is known as the Red Planet?', options: ['Venus', 'Mars', 'Jupiter', 'Saturn'], answer: 'Mars', explanation: 'Mars looks reddish because of iron oxide (rust) on its surface.' },
+        { id: 'q4v7', grade: 4, subject: 'EVS', type: 'True/False', difficulty: 'Easy', marks: 1, competency: 'EVS406: Conservation', prompt: 'True or False: Turning off the tap while brushing your teeth helps save litres of clean water every day.', options: ['True', 'False'], answer: 'True', explanation: 'Closing the tap while brushing saves around 6 to 10 litres of water each time.' },
+        { id: 'q4e4', grade: 4, subject: 'English', type: 'MCQ', difficulty: 'Easy', marks: 1, competency: 'E405: Adjectives', prompt: 'Identify the adjective in the sentence: "The playful puppy chased the red ball."', options: ['chased', 'puppy', 'playful', 'ball'], answer: 'playful', explanation: '"Playful" describes the noun "puppy", so it is an adjective.' },
+        { id: 'q4e5', grade: 4, subject: 'English', type: 'MCQ', difficulty: 'Easy', marks: 1, competency: 'E406: Prepositions', prompt: 'Choose the correct preposition: "The owl is sitting ____ the branch of the mango tree."', options: ['on', 'into', 'between', 'under'], answer: 'on', explanation: 'We use "on" when something rests on top of a surface like a branch.' },
+        { id: 'q4e6', grade: 4, subject: 'English', type: 'MCQ', difficulty: 'Easy', marks: 1, competency: 'E407: Plurals', prompt: 'What is the correct plural form of the word "leaf"?', options: ['leafs', 'leaves', 'leafes', 'leavs'], answer: 'leaves', explanation: 'Many nouns ending in -f change to -ves in the plural: leaf → leaves.' },
+        { id: 'q4e7', grade: 4, subject: 'English', type: 'MCQ', difficulty: 'Medium', marks: 1, competency: 'E408: Punctuation', prompt: 'Which sentence uses punctuation correctly?', options: ['where is my school bag.', 'Where is my school bag?', 'where is my school bag!', 'Where is my school bag,'], answer: 'Where is my school bag?', explanation: 'A question starts with a capital letter and ends with a question mark (?).' },
+        { id: 'q4h4', grade: 4, subject: 'Hindi', type: 'MCQ', difficulty: 'Easy', marks: 1, competency: 'H404: पर्यायवाची', prompt: '"सूर्य" शब्द का सही पर्यायवाची शब्द कौन-सा है?', options: ['चाँद', 'रवि', 'बादल', 'नदी'], answer: 'रवि', explanation: 'सूर्य के पर्यायवाची रवि, दिनकर और भास्कर होते हैं।' },
+        { id: 'q4h5', grade: 4, subject: 'Hindi', type: 'MCQ', difficulty: 'Easy', marks: 1, competency: 'H405: संज्ञा', prompt: '"हिमालय भारत का सबसे ऊँचा पर्वत है।" इस वाक्य में व्यक्तिवाचक संज्ञा कौन-सी है?', options: ['ऊँचा', 'पर्वत', 'हिमालय', 'सबसे'], answer: 'हिमालय', explanation: 'हिमालय एक विशेष पर्वत का नाम है, इसलिए यह व्यक्तिवाचक संज्ञा है।' },
+        { id: 'q4h6', grade: 4, subject: 'Hindi', type: 'MCQ', difficulty: 'Easy', marks: 1, competency: 'H406: लिंग', prompt: '"शेर" शब्द का सही स्त्रीलिंग रूप क्या है?', options: ['शेरनी', 'शेरी', 'शेरिनी', 'शेरा'], answer: 'शेरनी', explanation: 'शेर का स्त्रीलिंग रूप शेरनी होता है।' },
+        { id: 'q4h7', grade: 4, subject: 'Hindi', type: 'MCQ', difficulty: 'Medium', marks: 1, competency: 'H407: मुहावरे', prompt: '"आँखों का तारा" मुहावरे का सही अर्थ क्या है?', options: ['बहुत दूर होना', 'बहुत प्यारा होना', 'नींद आना', 'गुस्सा होना'], answer: 'बहुत प्यारा होना', explanation: '"आँखों का तारा" का अर्थ होता है — अत्यंत प्रिय या बहुत प्यारा होना।' },
         { id: 'q1m1', grade: 1, subject: 'Math', type: 'MCQ', difficulty: 'Easy', marks: 1, competency: 'M101: Counting', prompt: 'What is 7 + 5?', options: ['11', '12', '13', '10'], answer: '12', explanation: '7 + 5 = 12.' },
         { id: 'q2m1', grade: 2, subject: 'Math', type: 'MCQ', difficulty: 'Easy', marks: 1, competency: 'M201: Place Value', prompt: 'In the number 64, what is the place value of 6?', options: ['6', '60', '40', '64'], answer: '60', explanation: '6 is in the tens place.' },
         { id: 'q3m1', grade: 3, subject: 'Math', type: 'MCQ', difficulty: 'Easy', marks: 1, competency: 'M301: Multiplication', prompt: '6 baskets with 8 mangoes each = how many mangoes?', options: ['42', '48', '54', '36'], answer: '48', explanation: '6 × 8 = 48.' },
         { id: 'q5m1', grade: 5, subject: 'Math', type: 'MCQ', difficulty: 'Medium', marks: 1, competency: 'M501: Decimals', prompt: 'Convert 3/4 into a decimal.', options: ['0.25', '0.50', '0.75', '0.80'], answer: '0.75', explanation: '3 ÷ 4 = 0.75.' }
       ],
       assignments: [
-        { id: 'asg_1', title: 'Class 4 Math Checkpoint: Fractions & Perimeter', classId: 'cls_4a', subject: 'Math', dueDate: '2026-12-20', published: true, retryPolicy: '2', targetMode: 'class', targetStudentIds: [], instructions: 'Read each question carefully! Up to 2 attempts allowed.', questionIds: ['q4m1', 'q4m2', 'q4m3'], files: [{ name: 'Class4_Fractions_Visual_Sheet.pdf', sizeKB: 1420 }] }
+        { id: 'asg_1', title: 'Class 4 Math Checkpoint: Fractions & Perimeter', classId: 'cls_4a', subject: 'Math', dueDate: plusDaysIso(5), published: true, retryPolicy: '2', targetMode: 'class', targetStudentIds: [], instructions: 'Read each question carefully! Up to 2 attempts allowed.', questionIds: ['q4m1', 'q4m2', 'q4m3'], files: [] },
+        { id: 'asg_2', title: 'EVS Explorer: Water Cycle & Plant Roots', classId: 'cls_4a', subject: 'EVS', dueDate: plusDaysIso(6), published: true, retryPolicy: '2', targetMode: 'class', targetStudentIds: [], instructions: 'Explore nature and answer all 3 EVS questions!', questionIds: ['q4v1', 'q4v2', 'q4v3'], files: [] },
+        { id: 'asg_3', title: 'English Grammar Quest: Tenses & Vocabulary', classId: 'cls_4a', subject: 'English', dueDate: plusDaysIso(7), published: true, retryPolicy: '2', targetMode: 'class', targetStudentIds: [], instructions: 'Choose the best word to complete each sentence.', questionIds: ['q4e1', 'q4e2', 'q4e3'], files: [] },
+        { id: 'asg_4', title: 'हिन्दी अभ्यास: विशेषण, विलोम और वचन', classId: 'cls_4a', subject: 'Hindi', dueDate: plusDaysIso(8), published: true, retryPolicy: '2', targetMode: 'class', targetStudentIds: [], instructions: 'प्रत्येक प्रश्न को ध्यान से पढ़ें और सही विकल्प चुनें।', questionIds: ['q4h1', 'q4h2', 'q4h3'], files: [] },
+        { id: 'asg_7', title: 'Math Speed Quiz: Time, Money & Division', classId: 'cls_4a', subject: 'Math', dueDate: plusDaysIso(6), published: true, retryPolicy: '2', targetMode: 'class', targetStudentIds: [], instructions: 'Test your speed on clocks, money change, division, and shapes!', questionIds: ['q4m4', 'q4m5', 'q4m6', 'q4m7'], files: [] },
+        { id: 'asg_8', title: 'EVS Quiz: Healthy Food, Animals & Planet Earth', classId: 'cls_4a', subject: 'EVS', dueDate: plusDaysIso(7), published: true, retryPolicy: '2', targetMode: 'class', targetStudentIds: [], instructions: 'Answer all 4 exciting science & nature quiz questions!', questionIds: ['q4v4', 'q4v5', 'q4v6', 'q4v7'], files: [] },
+        { id: 'asg_9', title: 'English Quiz: Adjectives, Prepositions & Plurals', classId: 'cls_4a', subject: 'English', dueDate: plusDaysIso(8), published: true, retryPolicy: '2', targetMode: 'class', targetStudentIds: [], instructions: 'Read each sentence carefully and pick the right grammar rule.', questionIds: ['q4e4', 'q4e5', 'q4e6', 'q4e7'], files: [] },
+        { id: 'asg_10', title: 'हिन्दी क्विज़: पर्यायवाची, संज्ञा, लिंग और मुहावरे', classId: 'cls_4a', subject: 'Hindi', dueDate: plusDaysIso(9), published: true, retryPolicy: '2', targetMode: 'class', targetStudentIds: [], instructions: 'सभी 4 प्रश्नों को ध्यान से पढ़ें और सही उत्तर चुनें।', questionIds: ['q4h4', 'q4h5', 'q4h6', 'q4h7'], files: [] },
+        { id: 'asg_11', title: 'Class 4A Weekend Math Challenge', classId: 'cls_4a', subject: 'Math', dueDate: plusDaysIso(10), published: true, retryPolicy: 'unlimited', targetMode: 'class', targetStudentIds: [], instructions: 'Mix of fractions, time, division, and geometry practice!', questionIds: ['q4m1', 'q4m4', 'q4m6', 'q4m7'], files: [] },
+        { id: 'asg_12', title: 'Class 4A Nature & Environment Worksheet', classId: 'cls_4a', subject: 'EVS', dueDate: plusDaysIso(11), published: true, retryPolicy: 'unlimited', targetMode: 'class', targetStudentIds: [], instructions: 'Water cycle, plant roots, desert animals, and saving water.', questionIds: ['q4v1', 'q4v2', 'q4v5', 'q4v7'], files: [] },
+        { id: 'asg_5', title: 'Class 3 Math: Fun with Multiplication', classId: 'cls_3a', subject: 'Math', dueDate: plusDaysIso(7), published: true, retryPolicy: '2', targetMode: 'class', targetStudentIds: [], instructions: 'Solve the mango basket multiplication problem!', questionIds: ['q3m1'], files: [] },
+        { id: 'asg_6', title: 'Class 5 Math: Fractions to Decimals', classId: 'cls_5a', subject: 'Math', dueDate: plusDaysIso(7), published: true, retryPolicy: '2', targetMode: 'class', targetStudentIds: [], instructions: 'Convert the fraction accurately into a decimal.', questionIds: ['q5m1'], files: [] }
       ],
       submissions: [
         { id: 'sub_1', assignmentId: 'asg_1', studentId: 'stu_ananya', attempt: 1, submittedAt: '2026-12-13 10:20', answers: { q4m1: '4/8', q4m2: '22 m', q4m3: '360' }, autoScore: 4, maxScore: 4, finalScore: 4, status: 'Graded', teacherNote: 'Excellent work, Ananya!', overrides: [] },
@@ -1665,6 +1869,121 @@ tr:last-child td { border-bottom: none; }
     return { present, late, absent, total, pct, recent };
   }
 
+  const SUBJECT_META = {
+    Math: { emoji: '📐', cls: 'subj-math', tagline: 'Numbers, geometry & problem solving' },
+    EVS: { emoji: '🌿', cls: 'subj-evs', tagline: 'Nature, science & our world' },
+    English: { emoji: '📖', cls: 'subj-english', tagline: 'Reading, grammar & writing' },
+    Hindi: { emoji: '🪷', cls: 'subj-hindi', tagline: 'पाठ, व्याकरण और अभ्यास' }
+  };
+
+  function isQuizAssignment(a) {
+    if (!a) return false;
+    if (/quiz|mcq|test|sprint|check|drill|challenge|olympiad/i.test(a.title || '')) return true;
+    const qLen = getQuestionsForAssignment(a).length;
+    return a.retryPolicy === 'once' && qLen > 0 && !a.attachmentName;
+  }
+
+  function getSelectedAttendanceMonth() {
+    if (state.ui.attMonth && /^\d{4}-\d{2}$/.test(state.ui.attMonth)) return state.ui.attMonth;
+    const base = state.ui.attendanceDate || todayIso();
+    return String(base).slice(0, 7);
+  }
+
+  function shiftMonthStr(ym, delta) {
+    const parts = String(ym).split('-').map(Number);
+    const d = new Date(parts[0], (parts[1] || 1) - 1 + delta, 1);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+  }
+
+  function formatMonthLabel(ym) {
+    const parts = String(ym).split('-').map(Number);
+    const names = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+    return `${names[(parts[1] || 1) - 1] || 'Month'} ${parts[0]}`;
+  }
+
+  function getStudentAttendanceStreaks(studentId) {
+    const dates = Object.keys(state.attendance || {}).sort();
+    let best = 0, run = 0;
+    dates.forEach(dt => {
+      const st = state.attendance[dt] && state.attendance[dt][studentId];
+      if (!st) return;
+      if (st === 'Present' || st === 'Late') {
+        run++;
+        if (run > best) best = run;
+      } else {
+        run = 0;
+      }
+    });
+    return { currentStreak: run, bestStreak: best };
+  }
+
+  function renderMonthSwitcherBar(ym) {
+    return `
+      <div class="att-month-bar">
+        <div class="att-month-nav">
+          <button class="btn btn-soft btn-sm btn-att-month-prev" type="button" aria-label="Previous month" style="min-height:36px;padding:4px 11px;">◀</button>
+          <span class="att-month-label">📅 ${esc(formatMonthLabel(ym))}</span>
+          <button class="btn btn-soft btn-sm btn-att-month-next" type="button" aria-label="Next month" style="min-height:36px;padding:4px 11px;">▶</button>
+        </div>
+        <div class="att-legend">
+          <span class="att-legend-item"><span class="att-legend-dot" style="background:#2ea865;"></span>Present</span>
+          <span class="att-legend-item"><span class="att-legend-dot" style="background:#f5b83d;"></span>Late</span>
+          <span class="att-legend-item"><span class="att-legend-dot" style="background:#e05a6d;"></span>Absent</span>
+          <span class="att-legend-item"><span class="att-legend-dot" style="background:#f1ece2;"></span>Unmarked</span>
+        </div>
+      </div>`;
+  }
+
+  function renderAttendanceCalendarGrid(student, ym, opts) {
+    opts = opts || {};
+    const parts = String(ym).split('-').map(Number);
+    const year = parts[0], monthIdx = (parts[1] || 1) - 1;
+    const daysInMonth = new Date(year, monthIdx + 1, 0).getDate();
+    // Monday-first offset: Sun(0) -> 6, Mon(1) -> 0 ... Sat(6) -> 5
+    const firstDow = (new Date(year, monthIdx, 1).getDay() + 6) % 7;
+    const today = todayIso();
+    let mPresent = 0, mLate = 0, mAbsent = 0;
+    const cells = [];
+    for (let i = 0; i < firstDow; i++) cells.push('<div class="att-cal-cell empty" aria-hidden="true"></div>');
+    for (let day = 1; day <= daysInMonth; day++) {
+      const iso = `${year}-${String(monthIdx + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+      const st = state.attendance && state.attendance[iso] && state.attendance[iso][student.id];
+      let cls = 'st-unmarked', label = 'Unmarked';
+      if (st === 'Present') { cls = 'st-present'; label = 'Present'; mPresent++; }
+      else if (st === 'Late') { cls = 'st-late'; label = 'Late'; mLate++; }
+      else if (st === 'Absent') { cls = 'st-absent'; label = 'Absent'; mAbsent++; }
+      const todayCls = iso === today ? ' is-today' : '';
+      cells.push(`<div class="att-cal-cell ${cls}${todayCls}" title="${esc(iso)}: ${label}">${day}</div>`);
+    }
+    const mTotal = mPresent + mLate + mAbsent;
+    const mPct = mTotal ? Math.round(((mPresent + mLate) / mTotal) * 100) : null;
+    const streaks = getStudentAttendanceStreaks(student.id);
+    const pctBadge = mPct === null ? 'badge-neutral' : mPct >= 85 ? 'badge-mint' : mPct >= 70 ? 'badge-yellow' : 'badge-coral';
+    const headerHtml = opts.hideHeader ? '' : `
+      <div class="flex-between" style="gap:8px;">
+        <div class="flex-row" style="gap:9px;min-width:0;">
+          <div class="avatar-circle" style="width:36px;height:36px;font-size:1.1rem;flex-shrink:0;">${student.avatar || '🎒'}</div>
+          <div style="min-width:0;">
+            <strong style="display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(student.name)}</strong>
+            ${opts.className ? `<span class="badge badge-blue" style="font-size:0.7rem;padding:2px 7px;">${esc(opts.className)}</span>` : ''}
+            ${opts.todayStatus ? `<span class="badge ${opts.todayStatus==='Present'?'badge-mint':opts.todayStatus==='Late'?'badge-yellow':opts.todayStatus==='Absent'?'badge-coral':'badge-neutral'}" style="font-size:0.7rem;padding:2px 7px;">${esc(opts.todayStatus)}</span>` : ''}
+          </div>
+        </div>
+        <span class="badge ${pctBadge}" style="flex-shrink:0;">${mPct !== null ? mPct + '% Mo' : 'No marks'}</span>
+      </div>`;
+    return `
+      <div class="att-cal-card">
+        ${headerHtml}
+        <div class="att-cal-stats">
+          <span class="badge badge-mint" style="font-size:0.74rem;">🔥 ${streaks.currentStreak}d Streak</span>
+          <span class="badge badge-purple" style="font-size:0.74rem;">🏆 Best ${streaks.bestStreak}d</span>
+          <span class="muted" style="font-size:0.76rem;font-weight:700;margin-left:auto;">${mPresent}P · ${mLate}L · ${mAbsent}A</span>
+        </div>
+        <div class="att-cal-weekdays"><span>M</span><span>T</span><span>W</span><span>T</span><span>F</span><span>S</span><span>S</span></div>
+        <div class="att-cal-grid">${cells.join('')}</div>
+      </div>`;
+  }
+
   function dataUrlToBlob(dataUrl) {
     const parts = String(dataUrl || '').split(',');
     const mimeMatch = parts[0] && parts[0].match(/:(.*?);/);
@@ -1758,15 +2077,15 @@ tr:last-child td { border-bottom: none; }
 
   const NAV_BY_ROLE = {
     teacher: [
-      { id: 'dashboard', icon: '🏡', label: 'Dashboard' },
-      { id: 'admin_tasks', icon: '📌', label: 'Admin Tasks', badge: () => state.adminTasks.filter(t => t.assignedTo === session.id && t.status !== 'Completed').length },
-      { id: 'classes', icon: '🏫', label: 'My Classes & Codes' },
-      { id: 'syllabus', icon: '📚', label: 'Syllabus & Lessons' },
-      { id: 'qbank', icon: '✨', label: 'Question Bank & Q&A' },
-      { id: 'assignments', icon: '📝', label: 'Assignments' },
-      { id: 'review', icon: '✅', label: 'Review & Grading', badge: () => { const cls = getActiveClass(); const aids = new Set(state.assignments.filter(a => a.classId === cls.id).map(a => a.id)); return state.submissions.filter(s => s.status === 'Needs Review' && aids.has(s.assignmentId)).length; } },
-      { id: 'insights', icon: '🌈', label: 'Student Insights', badge: () => state.recommendations.filter(r => r.status === 'pending').length },
-      { id: 'attendance', icon: '📅', label: 'Attendance' }
+      { id: 'dashboard', icon: '🏡', label: 'Dashboard', section: 'Daily' },
+      { id: 'attendance', icon: '📅', label: 'Attendance', section: 'Daily' },
+      { id: 'admin_tasks', icon: '📌', label: 'Admin Tasks', section: 'Daily', badge: () => state.adminTasks.filter(t => t.assignedTo === session.id && t.status !== 'Completed').length },
+      { id: 'assignments', icon: '📝', label: 'Assignments', section: 'Classwork' },
+      { id: 'review', icon: '✅', label: 'Review & Grading', section: 'Classwork', badge: () => { const cls = getActiveClass(); const aids = new Set(state.assignments.filter(a => a.classId === cls.id).map(a => a.id)); return state.submissions.filter(s => s.status === 'Needs Review' && aids.has(s.assignmentId)).length; } },
+      { id: 'insights', icon: '🌈', label: 'Student Insights', section: 'Classwork', badge: () => state.recommendations.filter(r => r.status === 'pending').length },
+      { id: 'classes', icon: '🏫', label: 'My Classes & Codes', section: 'Planning' },
+      { id: 'syllabus', icon: '📚', label: 'Syllabus & Lessons', section: 'Planning' },
+      { id: 'qbank', icon: '✨', label: 'Question Bank & Q&A', section: 'Planning' }
     ],
     student: [
       { id: 'stu_home', icon: '🏡', label: 'My Home' },
@@ -1804,9 +2123,15 @@ tr:last-child td { border-bottom: none; }
 
     // Nav items
     const navEl = document.getElementById('sidebarNav');
+    let lastNavSection = '';
     navEl.innerHTML = NAV_BY_ROLE[session.role].map(it => {
       const bVal = it.badge ? it.badge() : 0;
-      return `<button class="nav-btn ${state.ui.page === it.id ? 'active' : ''}" data-page="${it.id}" type="button">
+      let secHtml = '';
+      if (it.section && it.section !== lastNavSection) {
+        lastNavSection = it.section;
+        secHtml = `<div class="nav-section-lbl">${esc(it.section)}</div>`;
+      }
+      return `${secHtml}<button class="nav-btn ${state.ui.page === it.id ? 'active' : ''}" data-page="${it.id}" type="button">
         <span class="nav-icon">${it.icon}</span><span>${esc(it.label)}</span>
         ${bVal > 0 ? `<span class="nav-badge">${bVal}</span>` : ''}
       </button>`;
@@ -2116,39 +2441,22 @@ tr:last-child td { border-bottom: none; }
         <div class="kpi-card kpi-coral"><div class="kpi-label">Absent (${esc(dt)})</div><div class="kpi-val">${aToday}</div></div>
       </div>
       <div class="card">
-        <h2 class="section-title" style="font-size:1.12rem;margin-bottom:12px;">👧👦 Per-Student Attendance Record (${allStudents.length})</h2>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Student</th>
-                <th>Class</th>
-                <th>Status (${esc(dt)})</th>
-                <th>Present</th>
-                <th>Late</th>
-                <th>Absent</th>
-                <th>Overall %</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${allStudents.map(s => {
-                const cls = state.classes.find(c => c.id === s.classId);
-                const todaySt = dayMap[s.id] || 'Not Marked';
-                const sum = getStudentAttendanceSummary(s.id);
-                const todayBadge = todaySt === 'Present' ? 'badge-mint' : todaySt === 'Late' ? 'badge-yellow' : todaySt === 'Absent' ? 'badge-coral' : 'badge-neutral';
-                const pctBadge = sum.pct === null ? 'badge-neutral' : sum.pct >= 85 ? 'badge-mint' : sum.pct >= 70 ? 'badge-yellow' : 'badge-coral';
-                return `<tr>
-                  <td><strong>${s.avatar} ${esc(s.name)}</strong></td>
-                  <td>${cls ? esc(cls.name) : '<span class="muted">Unassigned</span>'}</td>
-                  <td><span class="badge ${todayBadge}">${esc(todaySt)}</span></td>
-                  <td>${sum.present}</td>
-                  <td>${sum.late}</td>
-                  <td>${sum.absent}</td>
-                  <td><span class="badge ${pctBadge}">${sum.pct !== null ? sum.pct + '% (' + sum.total + 'd)' : 'No records'}</span></td>
-                </tr>`;
-              }).join('') || '<tr><td colspan="7" class="muted">No students found for this filter.</td></tr>'}
-            </tbody>
-          </table>
+        <div class="flex-between mb-12">
+          <div>
+            <h2 class="section-title" style="font-size:1.12rem;margin:0;">🟩 Monthly Attendance Calendar (${allStudents.length})</h2>
+            <div class="muted" style="font-size:0.8rem;">Each tile shows a student's daily status for the selected month. Hover any date for details.</div>
+          </div>
+        </div>
+        ${renderMonthSwitcherBar(getSelectedAttendanceMonth())}
+        <div class="grid-2">
+          ${allStudents.map(s => {
+            const cls = state.classes.find(c => c.id === s.classId);
+            const todaySt = dayMap[s.id] || 'Not Marked';
+            return renderAttendanceCalendarGrid(s, getSelectedAttendanceMonth(), {
+              className: cls ? cls.name : 'Unassigned',
+              todayStatus: todaySt
+            });
+          }).join('') || '<p class="muted">No students found for this filter.</p>'}
         </div>
       </div>
     `;
@@ -2379,67 +2687,146 @@ tr:last-child td { border-bottom: none; }
 
   function renderAssignments() {
     const cls = getActiveClass();
-    const list = state.assignments.filter(a => a.classId === cls.id);
+    const subjects = ['Math', 'EVS', 'English', 'Hindi'];
+    const rawFilter = state.ui.hwSubjFilter || 'Hub';
+    const activeSubj = subjects.includes(rawFilter) ? rawFilter : 'Hub';
+    const allClsAsgs = state.assignments.filter(a => a.classId === cls.id);
     const stus = getStudentsInClass(cls.id);
+
+    const renderTeacherAsgCard = (a) => {
+      const st = getHomeworkLiveStats(a, stus);
+      const rpLabel = a.retryPolicy === 'unlimited' ? 'Unlimited retries' : `${getMaxAttempts(a.retryPolicy)} attempt(s)`;
+      const isQuiz = isQuizAssignment(a);
+      return `
+        <div class="card">
+          <div class="flex-between mb-12">
+            <div class="flex-row">
+              <span class="badge ${isQuiz ? 'badge-purple' : 'badge-blue'}">${isQuiz ? '⚡ Quiz' : '📝 Homework'}</span>
+              <span class="badge ${st.finished.length === st.total && st.total > 0 ? 'badge-mint' : 'badge-yellow'}">✅ ${st.finished.length}/${st.total} Finished</span>
+            </div>
+            <div class="flex-row">
+              <button class="btn btn-soft btn-sm btn-edit-hw" data-aid="${a.id}" type="button" style="min-height:34px;padding:4px 9px;">✏️</button>
+              <button class="btn btn-soft btn-sm btn-del-hw" data-aid="${a.id}" type="button" style="min-height:34px;padding:4px 9px;">🗑️</button>
+            </div>
+          </div>
+          <h3 style="margin:0 0 6px;font-family:var(--font-display);">${esc(a.title)}</h3>
+          <p class="muted" style="font-size:0.86rem;margin:0 0 10px;">${esc(a.instructions)}</p>
+          <div class="muted" style="font-size:0.82rem;margin-bottom:10px;">📅 Due: ${esc(a.dueDate)} · ❓ ${getQuestionsForAssignment(a).length} Qs · 🔁 ${rpLabel}</div>
+          ${a.attachmentName ? `<div class="flex-between" style="background:var(--school-blue-soft);padding:8px 10px;border-radius:11px;margin-bottom:12px;font-size:0.82rem;"><span>📎 <strong>${esc(a.attachmentName)}</strong></span><button class="btn btn-soft btn-sm btn-dl-hw-file" data-aid="${a.id}" type="button" style="min-height:32px;padding:4px 10px;">📥 Download</button></div>` : ''}
+
+          <div style="background:#efe8da;height:10px;border-radius:999px;overflow:hidden;display:flex;margin-bottom:12px;" aria-label="Homework completion bar">
+            <div style="width:${st.donePct}%;background:#3cb371;transition:width .3s;"></div>
+            <div style="width:${st.doingPct}%;background:#f5b83d;transition:width .3s;"></div>
+          </div>
+
+          <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:12px;text-align:center;">
+            <div style="background:var(--school-mint-soft);padding:7px 6px;border-radius:12px;">
+              <div style="font-family:var(--font-display);font-size:1.1rem;color:#1d6f49;">${st.finished.length}</div>
+              <div style="font-size:0.72rem;font-weight:700;color:#1d6f49;">✅ Finished</div>
+            </div>
+            <div style="background:var(--school-yellow-soft);padding:7px 6px;border-radius:12px;">
+              <div style="font-family:var(--font-display);font-size:1.1rem;color:#8a5a00;">${st.doing.length}</div>
+              <div style="font-size:0.72rem;font-weight:700;color:#8a5a00;">⏳ Doing Now</div>
+            </div>
+            <div style="background:var(--school-cream-soft);padding:7px 6px;border-radius:12px;">
+              <div style="font-family:var(--font-display);font-size:1.1rem;color:#665e70;">${st.notStarted.length}</div>
+              <div style="font-size:0.72rem;font-weight:700;color:#665e70;">⬜ Not Started</div>
+            </div>
+          </div>
+
+          ${st.finished.length ? `<div style="margin-bottom:6px;font-size:0.8rem;"><strong>✅ Done:</strong> ${st.finished.map(x => `<span class="badge badge-mint" style="margin:2px;">${x.avatar} ${esc(x.name.split(' ')[0])} (${esc(x.meta)})</span>`).join('')}</div>` : ''}
+          ${st.doing.length ? `<div style="margin-bottom:6px;font-size:0.8rem;"><strong>⏳ Still Doing:</strong> ${st.doing.map(x => `<span class="badge badge-yellow" style="margin:2px;">${x.avatar} ${esc(x.name.split(' ')[0])} · ${esc(x.meta)}</span>`).join('')}</div>` : ''}
+          ${st.notStarted.length ? `<div style="font-size:0.8rem;"><strong>⬜ Not Started:</strong> ${st.notStarted.map(x => `<span class="badge badge-neutral" style="margin:2px;">${x.avatar} ${esc(x.name.split(' ')[0])}</span>`).join('')}</div>` : ''}
+        </div>
+      `;
+    };
+
+    if (activeSubj === 'Hub') {
+      return `
+        <div class="section-header">
+          <div>
+            <h1 class="section-title">📚 Assignments by Subject — ${esc(cls.name)}</h1>
+            <div class="muted" style="font-size:0.85rem;">Pick a subject folder to view its homework and quizzes without clutter.</div>
+          </div>
+          <div class="flex-row">
+            <button class="btn btn-soft btn-sm" id="btnRefreshHwLive" type="button">🟢 Refresh Live</button>
+            <button class="btn btn-primary mobile-full" id="btnCreateHomework" type="button">➕ Assign Homework</button>
+          </div>
+        </div>
+        <div class="subj-hub-grid">
+          ${subjects.map(s => {
+            const meta = SUBJECT_META[s] || { emoji: '📘', cls: '', tagline: '' };
+            const items = allClsAsgs.filter(a => a.subject === s);
+            const qItems = items.filter(isQuizAssignment);
+            const hwItems = items.filter(a => !isQuizAssignment(a));
+            let totalSlots = 0, doneSlots = 0;
+            items.forEach(a => {
+              const st = getHomeworkLiveStats(a, stus);
+              totalSlots += st.total;
+              doneSlots += st.finished.length;
+            });
+            const pct = totalSlots ? Math.round((doneSlots / totalSlots) * 100) : null;
+            return `
+              <button class="subj-folder-card ${meta.cls}" data-hwsubj="${s}" type="button">
+                <div class="flex-between" style="width:100%;">
+                  <div class="flex-row" style="gap:12px;">
+                    <span class="subj-folder-icon">${meta.emoji}</span>
+                    <div>
+                      <div style="font-family:var(--font-display);font-size:1.18rem;color:#2b2338;">${esc(s)}</div>
+                      <div class="muted" style="font-size:0.8rem;">${esc(meta.tagline)}</div>
+                    </div>
+                  </div>
+                  <span class="badge ${pct === 100 ? 'badge-mint' : pct !== null ? 'badge-yellow' : 'badge-neutral'}">${pct !== null ? pct + '% done' : items.length + ' items'}</span>
+                </div>
+                <div class="flex-between" style="width:100%;margin-top:4px;">
+                  <div class="flex-row" style="gap:6px;">
+                    <span class="badge badge-blue">📝 ${hwItems.length} Homework</span>
+                    <span class="badge badge-purple">⚡ ${qItems.length} ${qItems.length === 1 ? 'Quiz' : 'Quizzes'}</span>
+                  </div>
+                  <span style="font-size:0.82rem;font-weight:800;color:#524b5c;">Open →</span>
+                </div>
+              </button>`;
+          }).join('')}
+        </div>
+      `;
+    }
+
+    const meta = SUBJECT_META[activeSubj] || { emoji: '📘', tagline: '' };
+    const subjList = allClsAsgs.filter(a => a.subject === activeSubj);
+    const hwList = subjList.filter(a => !isQuizAssignment(a));
+    const quizList = subjList.filter(isQuizAssignment);
+
     return `
       <div class="section-header">
         <div>
-          <h1 class="section-title">📝 Homework &amp; Real-Time Progress — ${esc(cls.name)}</h1>
-          <div class="muted" style="font-size:0.85rem;">Track live who finished, who is still working, and who hasn't started yet.</div>
+          <div class="flex-row" style="gap:8px;margin-bottom:6px;">
+            <button class="btn btn-soft btn-sm" data-hwsubj="Hub" type="button" style="min-height:34px;padding:4px 11px;">← All Subjects</button>
+            <span class="badge badge-blue">${meta.emoji} ${esc(activeSubj)} · ${subjList.length} total</span>
+          </div>
+          <h1 class="section-title">${meta.emoji} ${esc(activeSubj)} — ${esc(cls.name)}</h1>
         </div>
         <div class="flex-row">
           <button class="btn btn-soft btn-sm" id="btnRefreshHwLive" type="button">🟢 Refresh Live</button>
           <button class="btn btn-primary mobile-full" id="btnCreateHomework" type="button">➕ Assign Homework</button>
         </div>
       </div>
-      <div class="grid-2">
-        ${list.map(a => {
-          const st = getHomeworkLiveStats(a, stus);
-          const rpLabel = a.retryPolicy === 'unlimited' ? 'Unlimited retries' : `${getMaxAttempts(a.retryPolicy)} attempt(s)`;
-          return `
-            <div class="card">
-              <div class="flex-between mb-12">
-                <div class="flex-row">
-                  <span class="badge badge-blue">${esc(a.subject)}</span>
-                  <span class="badge ${st.finished.length === st.total && st.total > 0 ? 'badge-mint' : 'badge-yellow'}">✅ ${st.finished.length}/${st.total} Finished</span>
-                </div>
-                <div class="flex-row">
-                  <button class="btn btn-soft btn-sm btn-edit-hw" data-aid="${a.id}" type="button" style="min-height:34px;padding:4px 9px;">✏️</button>
-                  <button class="btn btn-soft btn-sm btn-del-hw" data-aid="${a.id}" type="button" style="min-height:34px;padding:4px 9px;">🗑️</button>
-                </div>
-              </div>
-              <h3 style="margin:0 0 6px;font-family:var(--font-display);">${esc(a.title)}</h3>
-              <p class="muted" style="font-size:0.86rem;margin:0 0 10px;">${esc(a.instructions)}</p>
-              <div class="muted" style="font-size:0.82rem;margin-bottom:10px;">📅 Due: ${esc(a.dueDate)} · ❓ ${getQuestionsForAssignment(a).length} Qs · 🔁 ${rpLabel}</div>
-              ${a.attachmentName ? `<div class="flex-between" style="background:var(--school-blue-soft);padding:8px 10px;border-radius:11px;margin-bottom:12px;font-size:0.82rem;"><span>📎 <strong>${esc(a.attachmentName)}</strong></span><button class="btn btn-soft btn-sm btn-dl-hw-file" data-aid="${a.id}" type="button" style="min-height:32px;padding:4px 10px;">📥 Download</button></div>` : ''}
-
-              <div style="background:#efe8da;height:12px;border-radius:999px;overflow:hidden;display:flex;margin-bottom:12px;" aria-label="Homework completion bar">
-                <div style="width:${st.donePct}%;background:#3cb371;transition:width .3s;"></div>
-                <div style="width:${st.doingPct}%;background:#f5b83d;transition:width .3s;"></div>
-              </div>
-
-              <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:12px;text-align:center;">
-                <div style="background:var(--school-mint-soft);padding:8px 6px;border-radius:12px;">
-                  <div style="font-family:var(--font-display);font-size:1.15rem;color:#1d6f49;">${st.finished.length}</div>
-                  <div style="font-size:0.74rem;font-weight:700;color:#1d6f49;">✅ Finished</div>
-                </div>
-                <div style="background:var(--school-yellow-soft);padding:8px 6px;border-radius:12px;">
-                  <div style="font-family:var(--font-display);font-size:1.15rem;color:#8a5a00;">${st.doing.length}</div>
-                  <div style="font-size:0.74rem;font-weight:700;color:#8a5a00;">⏳ Doing Now</div>
-                </div>
-                <div style="background:var(--school-cream-soft);padding:8px 6px;border-radius:12px;">
-                  <div style="font-family:var(--font-display);font-size:1.15rem;color:#665e70;">${st.notStarted.length}</div>
-                  <div style="font-size:0.74rem;font-weight:700;color:#665e70;">⬜ Not Started</div>
-                </div>
-              </div>
-
-              ${st.finished.length ? `<div style="margin-bottom:6px;font-size:0.8rem;"><strong>✅ Done:</strong> ${st.finished.map(x => `<span class="badge badge-mint" style="margin:2px;">${x.avatar} ${esc(x.name.split(' ')[0])} (${esc(x.meta)})</span>`).join('')}</div>` : ''}
-              ${st.doing.length ? `<div style="margin-bottom:6px;font-size:0.8rem;"><strong>⏳ Still Doing:</strong> ${st.doing.map(x => `<span class="badge badge-yellow" style="margin:2px;">${x.avatar} ${esc(x.name.split(' ')[0])} · ${esc(x.meta)}</span>`).join('')}</div>` : ''}
-              ${st.notStarted.length ? `<div style="font-size:0.8rem;"><strong>⬜ Not Started:</strong> ${st.notStarted.map(x => `<span class="badge badge-neutral" style="margin:2px;">${x.avatar} ${esc(x.name.split(' ')[0])}</span>`).join('')}</div>` : ''}
-            </div>
-          `;
-        }).join('') || '<div class="card">No homework assigned for ' + esc(cls.name) + ' yet. Click <strong>➕ Assign Homework</strong> to publish one!</div>'}
+      <div class="tabs">
+        ${subjects.map(s => `<button class="tab-btn ${activeSubj===s?'active':''}" data-hwsubj="${s}" type="button">${SUBJECT_META[s].emoji} ${s} (${allClsAsgs.filter(a => a.subject === s).length})</button>`).join('')}
       </div>
+      ${subjList.length === 0 ? `<div class="card">No ${esc(activeSubj)} assignments for ${esc(cls.name)} yet. Click <strong>➕ Assign Homework</strong> to publish one!</div>` : `
+        <div class="subj-split-header">
+          <h2 class="subj-split-title">📝 Homework (${hwList.length})</h2>
+        </div>
+        <div class="grid-2">
+          ${hwList.map(renderTeacherAsgCard).join('') || '<div class="card muted">No homework sheets in ' + esc(activeSubj) + ' yet.</div>'}
+        </div>
+        <div class="subj-split-header">
+          <h2 class="subj-split-title">⚡ Quizzes (${quizList.length})</h2>
+        </div>
+        <div class="grid-2">
+          ${quizList.map(renderTeacherAsgCard).join('') || '<div class="card muted">No quizzes in ' + esc(activeSubj) + ' yet.</div>'}
+        </div>
+      `}
     `;
   }
 
@@ -2563,42 +2950,64 @@ ${esc(sub.answers._sheetResponse)}</div>` : ''}
     const stus = getStudentsInClass(cls.id);
     const dt = state.ui.attendanceDate || todayIso();
     const dayMap = state.attendance[dt] || {};
+    let pCnt = 0, lCnt = 0, aCnt = 0, uCnt = 0;
+    stus.forEach(s => {
+      const st = dayMap[s.id];
+      if (st === 'Present') pCnt++;
+      else if (st === 'Late') lCnt++;
+      else if (st === 'Absent') aCnt++;
+      else uCnt++;
+    });
     return `
       <div class="section-header">
-        <h1 class="section-title">📅 Attendance — ${esc(cls.name)}</h1>
+        <div>
+          <h1 class="section-title">📅 Attendance — ${esc(cls.name)}</h1>
+          <div class="muted" style="font-size:0.85rem;">Mark daily attendance and track every student's attendance rate and recent streak.</div>
+        </div>
         <div class="flex-row">
           <input type="date" class="input" id="attDatePicker" value="${esc(dt)}" style="max-width:180px;">
           ${stus.length ? `<button class="btn btn-mint btn-sm" id="btnMarkAllPresent" type="button">✅ Mark All Present</button>` : ''}
         </div>
       </div>
+      <div class="grid-4">
+        <div class="kpi-card kpi-mint"><div class="kpi-label">Present (${esc(dt)})</div><div class="kpi-val">${pCnt}</div></div>
+        <div class="kpi-card kpi-yellow"><div class="kpi-label">Late</div><div class="kpi-val">${lCnt}</div></div>
+        <div class="kpi-card kpi-coral"><div class="kpi-label">Absent</div><div class="kpi-val">${aCnt}</div></div>
+        <div class="kpi-card kpi-purple"><div class="kpi-label">Not Marked</div><div class="kpi-val">${uCnt}</div></div>
+      </div>
       <div class="card mb-12">
-        <h2 class="section-title" style="font-size:1.1rem;margin-bottom:8px;">✏️ Mark Daily Attendance (${esc(dt)})</h2>
+        <h2 class="section-title" style="font-size:1.1rem;margin-bottom:10px;">✏️ Daily Roll Call (${esc(dt)})</h2>
         ${stus.map(s => {
           const st = dayMap[s.id] || '';
-          return `<div class="flex-between" style="padding:10px 0;border-bottom:1.5px solid #f0e8da;"><div><strong>${s.avatar} ${esc(s.name)}</strong> ${!st ? '<span class="badge badge-neutral" style="margin-left:6px;font-size:0.72rem;">Not Marked</span>' : ''}</div><div class="flex-row"><button class="btn btn-sm ${st==='Present'?'btn-mint':'btn-soft'} btn-att-mark" data-sid="${s.id}" data-st="Present" type="button">✅ Present</button><button class="btn btn-sm ${st==='Late'?'btn-primary':'btn-soft'} btn-att-mark" data-sid="${s.id}" data-st="Late" type="button">⏰ Late</button><button class="btn btn-sm ${st==='Absent'?'btn-coral':'btn-soft'} btn-att-mark" data-sid="${s.id}" data-st="Absent" type="button">❌ Absent</button></div></div>`;
+          const rowBg = st === 'Present' ? 'rgba(60,179,113,0.08)' : st === 'Late' ? 'rgba(245,184,61,0.10)' : st === 'Absent' ? 'rgba(224,90,109,0.08)' : 'var(--school-cream-soft)';
+          return `<div class="flex-between" style="padding:11px 12px;margin-bottom:8px;border-radius:14px;background:${rowBg};border:1.5px solid #efe7d8;">
+            <div class="flex-row" style="gap:10px;">
+              <div class="avatar-circle" style="width:38px;height:38px;font-size:1.15rem;">${s.avatar}</div>
+              <div>
+                <strong>${esc(s.name)}</strong>
+                <div style="font-size:0.74rem;">${st ? `<span class="badge ${st==='Present'?'badge-mint':st==='Late'?'badge-yellow':'badge-coral'}">${esc(st)}</span>` : '<span class="badge badge-neutral">Not Marked</span>'}</div>
+              </div>
+            </div>
+            <div class="flex-row">
+              <button class="btn btn-sm ${st==='Present'?'btn-mint':'btn-soft'} btn-att-mark" data-sid="${s.id}" data-st="Present" type="button">✅ Present</button>
+              <button class="btn btn-sm ${st==='Late'?'btn-primary':'btn-soft'} btn-att-mark" data-sid="${s.id}" data-st="Late" type="button">⏰ Late</button>
+              <button class="btn btn-sm ${st==='Absent'?'btn-coral':'btn-soft'} btn-att-mark" data-sid="${s.id}" data-st="Absent" type="button">❌ Absent</button>
+            </div>
+          </div>`;
         }).join('') || '<p class="muted">No students enrolled yet.</p>'}
       </div>
       <div class="card">
-        <h2 class="section-title" style="font-size:1.1rem;margin-bottom:10px;">📊 Per-Student Attendance Summary</h2>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr><th>Student</th><th>Present</th><th>Late</th><th>Absent</th><th>Attendance %</th></tr>
-            </thead>
-            <tbody>
-              ${stus.map(s => {
-                const sum = getStudentAttendanceSummary(s.id);
-                const pctBadge = sum.pct === null ? 'badge-neutral' : sum.pct >= 85 ? 'badge-mint' : sum.pct >= 70 ? 'badge-yellow' : 'badge-coral';
-                return `<tr>
-                  <td><strong>${s.avatar} ${esc(s.name)}</strong></td>
-                  <td>${sum.present}</td>
-                  <td>${sum.late}</td>
-                  <td>${sum.absent}</td>
-                  <td><span class="badge ${pctBadge}">${sum.pct !== null ? sum.pct + '% (' + sum.total + 'd)' : 'No records'}</span></td>
-                </tr>`;
-              }).join('') || '<tr><td colspan="5" class="muted">No students in this class yet.</td></tr>'}
-            </tbody>
-          </table>
+        <div class="flex-between mb-12">
+          <div>
+            <h2 class="section-title" style="font-size:1.1rem;margin:0;">🟩 Monthly Attendance Calendar</h2>
+            <div class="muted" style="font-size:0.8rem;">LeetCode-style monthly tile view with streaks for every student in ${esc(cls.name)}.</div>
+          </div>
+        </div>
+        ${renderMonthSwitcherBar(getSelectedAttendanceMonth())}
+        <div class="grid-2">
+          ${stus.map(s => renderAttendanceCalendarGrid(s, getSelectedAttendanceMonth(), {
+            todayStatus: dayMap[s.id] || 'Not Marked'
+          })).join('') || '<p class="muted">No students in this class yet.</p>'}
         </div>
       </div>
     `;
@@ -2650,39 +3059,140 @@ ${esc(sub.answers._sheetResponse)}</div>` : ''}
   }
 
   function renderStudentHomework() {
-    const vis = state.assignments.filter(a => isAssignmentVisibleToStudent(a, session));
+    const subjects = ['Math', 'EVS', 'English', 'Hindi'];
+    const rawFilter = state.ui.hwSubjFilter || 'Hub';
+    const activeView = (subjects.includes(rawFilter) || rawFilter === 'Pending') ? rawFilter : 'Hub';
+    const allVis = state.assignments.filter(a => isAssignmentVisibleToStudent(a, session));
+    const pendingAll = allVis.filter(a => getStudentAttempts(a.id, session.id).length === 0);
     const progMap = state.hwProgress || {};
+
+    const renderStuAsgCard = (a) => {
+      const atts = getStudentAttempts(a.id, session.id);
+      const attCount = getStudentAttemptCount(a.id, session.id);
+      const latest = atts[0];
+      const prog = progMap[`${a.id}::${session.id}`];
+      const isInProgress = !latest && prog && prog.status === 'in_progress';
+      const canTry = canStudentRetry(a, session.id);
+      const isQuiz = isQuizAssignment(a);
+      const statusPill = latest
+        ? `<span class="badge ${latest.status==='Graded'?'badge-mint':'badge-yellow'}">${latest.status==='Graded'?'🏅 Graded':'✅ Submitted'} · ${latest.finalScore}/${latest.maxScore}</span>`
+        : isInProgress
+          ? `<span class="badge badge-yellow">⏳ In Progress (${prog.answeredCount || 0}/${prog.totalQuestions || getQuestionsForAssignment(a).length})</span>`
+          : '<span class="badge badge-coral">New</span>';
+      return `
+        <div class="card">
+          <div class="flex-between mb-12">
+            <div class="flex-row" style="gap:6px;">
+              <span class="badge ${isQuiz ? 'badge-purple' : 'badge-blue'}">${isQuiz ? '⚡ Quiz' : '📝 Homework'}</span>
+              ${activeView === 'Pending' ? `<span class="badge badge-neutral">${esc(a.subject)}</span>` : ''}
+            </div>
+            ${statusPill}
+          </div>
+          <h3 style="margin:0 0 6px;font-family:var(--font-display);">${esc(a.title)}</h3>
+          <p class="muted" style="font-size:0.86rem;margin:0 0 8px;">${esc(a.instructions)}</p>
+          <div class="muted" style="font-size:0.8rem;margin-bottom:10px;">📅 Due: ${esc(a.dueDate)} · Attempts: ${attCount}/${a.retryPolicy==='unlimited'?'∞':getMaxAttempts(a.retryPolicy)}</div>
+          ${a.attachmentName ? `<div class="flex-between" style="background:var(--school-blue-soft);padding:8px 10px;border-radius:11px;margin-bottom:10px;font-size:0.82rem;"><span>📎 <strong>${esc(a.attachmentName)}</strong></span><button class="btn btn-soft btn-sm btn-dl-hw-file" data-aid="${a.id}" type="button" style="min-height:32px;padding:4px 10px;">📥 Download Sheet</button></div>` : ''}
+          ${latest && latest.teacherNote ? `<div style="background:var(--school-mint-soft);padding:8px 10px;border-radius:11px;font-size:0.83rem;margin-bottom:10px;">💬 <strong>Teacher:</strong> ${esc(latest.teacherNote)}</div>` : ''}
+          <div class="flex-row">
+            ${canTry ? `<button class="btn btn-primary btn-sm btn-start-hw" data-aid="${a.id}" type="button">${attCount ? (isQuiz ? '🔁 Retry Quiz' : '🔁 Retry Homework') : isInProgress ? '▶️ Resume' : (isQuiz ? '⚡ Start Quiz' : '🚀 Start Homework')}</button>` : '<span class="badge badge-mint">All Attempts Used ✓</span>'}
+            ${latest ? `<button class="btn btn-soft btn-sm btn-view-hw-res" data-aid="${a.id}" type="button">🔍 Review Answers</button>` : ''}
+          </div>
+        </div>`;
+    };
+
+    if (activeView === 'Hub') {
+      return `
+        <div class="section-header">
+          <div>
+            <h1 class="section-title">📚 My Homework &amp; Quizzes</h1>
+            <div class="muted" style="font-size:0.85rem;">Choose a subject folder to focus on one subject at a time.</div>
+          </div>
+          ${pendingAll.length ? `<button class="btn btn-coral btn-sm" data-hwsubj="Pending" type="button">⏰ Show Pending (${pendingAll.length})</button>` : '<span class="badge badge-mint" style="padding:8px 12px;font-size:0.84rem;">✨ All Caught Up!</span>'}
+        </div>
+        <div class="subj-hub-grid">
+          ${subjects.map(s => {
+            const meta = SUBJECT_META[s] || { emoji: '📘', cls: '', tagline: '' };
+            const items = allVis.filter(a => a.subject === s);
+            const qItems = items.filter(isQuizAssignment);
+            const hwItems = items.filter(a => !isQuizAssignment(a));
+            const pend = items.filter(a => getStudentAttempts(a.id, session.id).length === 0).length;
+            return `
+              <button class="subj-folder-card ${meta.cls}" data-hwsubj="${s}" type="button">
+                <div class="flex-between" style="width:100%;">
+                  <div class="flex-row" style="gap:12px;">
+                    <span class="subj-folder-icon">${meta.emoji}</span>
+                    <div>
+                      <div style="font-family:var(--font-display);font-size:1.18rem;color:#2b2338;">${esc(s)}</div>
+                      <div class="muted" style="font-size:0.8rem;">${esc(meta.tagline)}</div>
+                    </div>
+                  </div>
+                  ${pend > 0 ? `<span class="badge badge-coral">⏰ ${pend} Pending</span>` : items.length ? '<span class="badge badge-mint">✨ All Done</span>' : '<span class="badge badge-neutral">0 items</span>'}
+                </div>
+                <div class="flex-between" style="width:100%;margin-top:4px;">
+                  <div class="flex-row" style="gap:6px;">
+                    <span class="badge badge-blue">📝 ${hwItems.length} Homework</span>
+                    <span class="badge badge-purple">⚡ ${qItems.length} ${qItems.length === 1 ? 'Quiz' : 'Quizzes'}</span>
+                  </div>
+                  <span style="font-size:0.82rem;font-weight:800;color:#524b5c;">Open →</span>
+                </div>
+              </button>`;
+          }).join('')}
+        </div>
+      `;
+    }
+
+    if (activeView === 'Pending') {
+      const pHw = pendingAll.filter(a => !isQuizAssignment(a));
+      const pQuiz = pendingAll.filter(isQuizAssignment);
+      return `
+        <div class="section-header">
+          <div>
+            <div class="flex-row" style="gap:8px;margin-bottom:6px;">
+              <button class="btn btn-soft btn-sm" data-hwsubj="Hub" type="button" style="min-height:34px;padding:4px 11px;">← All Subjects</button>
+              <span class="badge badge-coral">⏰ ${pendingAll.length} Pending</span>
+            </div>
+            <h1 class="section-title">⏰ Pending Homework &amp; Quizzes</h1>
+          </div>
+        </div>
+        ${pendingAll.length === 0 ? '<div class="card">🎉 You have finished everything! Great job!</div>' : `
+          ${pHw.length ? `<div class="subj-split-header"><h2 class="subj-split-title">📝 Homework (${pHw.length})</h2></div><div class="grid-2">${pHw.map(renderStuAsgCard).join('')}</div>` : ''}
+          ${pQuiz.length ? `<div class="subj-split-header"><h2 class="subj-split-title">⚡ Quizzes (${pQuiz.length})</h2></div><div class="grid-2">${pQuiz.map(renderStuAsgCard).join('')}</div>` : ''}
+        `}
+      `;
+    }
+
+    const meta = SUBJECT_META[activeView] || { emoji: '📘', tagline: '' };
+    const subjVis = allVis.filter(a => a.subject === activeView);
+    const hwList = subjVis.filter(a => !isQuizAssignment(a));
+    const quizList = subjVis.filter(isQuizAssignment);
     return `
-      <div class="section-header"><h1 class="section-title">📝 My Homework</h1></div>
-      <div class="grid-2">${vis.map(a => {
-        const atts = getStudentAttempts(a.id, session.id);
-        const attCount = getStudentAttemptCount(a.id, session.id);
-        const latest = atts[0];
-        const prog = progMap[`${a.id}::${session.id}`];
-        const isInProgress = !latest && prog && prog.status === 'in_progress';
-        const canTry = canStudentRetry(a, session.id);
-        const statusPill = latest
-          ? `<span class="badge ${latest.status==='Graded'?'badge-mint':'badge-yellow'}">${latest.status==='Graded'?'🏅 Graded':'✅ Submitted'} · ${latest.finalScore}/${latest.maxScore}</span>`
-          : isInProgress
-            ? `<span class="badge badge-yellow">⏳ In Progress (${prog.answeredCount || 0}/${prog.totalQuestions || getQuestionsForAssignment(a).length})</span>`
-            : '<span class="badge badge-coral">New</span>';
-        return `
-          <div class="card">
-            <div class="flex-between mb-12">
-              <span class="badge badge-blue">${esc(a.subject)}</span>
-              ${statusPill}
-            </div>
-            <h3 style="margin:0 0 6px;font-family:var(--font-display);">${esc(a.title)}</h3>
-            <p class="muted" style="font-size:0.86rem;margin:0 0 8px;">${esc(a.instructions)}</p>
-            <div class="muted" style="font-size:0.8rem;margin-bottom:10px;">📅 Due: ${esc(a.dueDate)} · Attempts: ${attCount}/${a.retryPolicy==='unlimited'?'∞':getMaxAttempts(a.retryPolicy)}</div>
-            ${a.attachmentName ? `<div class="flex-between" style="background:var(--school-blue-soft);padding:8px 10px;border-radius:11px;margin-bottom:10px;font-size:0.82rem;"><span>📎 <strong>${esc(a.attachmentName)}</strong></span><button class="btn btn-soft btn-sm btn-dl-hw-file" data-aid="${a.id}" type="button" style="min-height:32px;padding:4px 10px;">📥 Download Sheet</button></div>` : ''}
-            ${latest && latest.teacherNote ? `<div style="background:var(--school-mint-soft);padding:8px 10px;border-radius:11px;font-size:0.83rem;margin-bottom:10px;">💬 <strong>Teacher:</strong> ${esc(latest.teacherNote)}</div>` : ''}
-            <div class="flex-row">
-              ${canTry ? `<button class="btn btn-primary btn-sm btn-start-hw" data-aid="${a.id}" type="button">${attCount ? '🔁 Retry Homework' : isInProgress ? '▶️ Resume Homework' : '🚀 Start Homework'}</button>` : '<span class="badge badge-mint">All Attempts Used ✓</span>'}
-              ${latest ? `<button class="btn btn-soft btn-sm btn-view-hw-res" data-aid="${a.id}" type="button">🔍 Review Answers</button>` : ''}
-            </div>
-          </div>`;
-      }).join('') || '<div class="card">No homework assigned right now!</div>'}</div>
+      <div class="section-header">
+        <div>
+          <div class="flex-row" style="gap:8px;margin-bottom:6px;">
+            <button class="btn btn-soft btn-sm" data-hwsubj="Hub" type="button" style="min-height:34px;padding:4px 11px;">← All Subjects</button>
+            <span class="badge badge-blue">${meta.emoji} ${esc(activeView)} · ${subjVis.length} total</span>
+          </div>
+          <h1 class="section-title">${meta.emoji} ${esc(activeView)} Homework &amp; Quizzes</h1>
+        </div>
+        ${pendingAll.length ? `<button class="btn btn-soft btn-sm" data-hwsubj="Pending" type="button">⏰ All Pending (${pendingAll.length})</button>` : ''}
+      </div>
+      <div class="tabs">
+        ${subjects.map(s => `<button class="tab-btn ${activeView===s?'active':''}" data-hwsubj="${s}" type="button">${SUBJECT_META[s].emoji} ${s} (${allVis.filter(a => a.subject === s).length})</button>`).join('')}
+      </div>
+      ${subjVis.length === 0 ? `<div class="card">No ${esc(activeView)} homework assigned right now!</div>` : `
+        <div class="subj-split-header">
+          <h2 class="subj-split-title">📝 Homework (${hwList.length})</h2>
+        </div>
+        <div class="grid-2">
+          ${hwList.map(renderStuAsgCard).join('') || '<div class="card muted">No homework sheets in ' + esc(activeView) + ' right now.</div>'}
+        </div>
+        <div class="subj-split-header">
+          <h2 class="subj-split-title">⚡ Quizzes (${quizList.length})</h2>
+        </div>
+        <div class="grid-2">
+          ${quizList.map(renderStuAsgCard).join('') || '<div class="card muted">No quizzes in ' + esc(activeView) + ' right now.</div>'}
+        </div>
+      `}
     `;
   }
 
@@ -2720,9 +3230,22 @@ ${esc(sub.answers._sheetResponse)}</div>` : ''}
         <div class="kpi-card kpi-purple"><div class="kpi-label">Completed Homework</div><div class="kpi-val">${mySubs.length}</div></div>
         <div class="kpi-card kpi-coral"><div class="kpi-label">My Attendance</div><div class="kpi-val">${att.pct!==null?att.pct+'%':'—'}</div></div>
       </div>
-      <div class="card">
+      <div class="card mb-12">
         <h3 style="margin:0 0 10px;font-family:var(--font-display);">🏅 My Badges</h3>
         <div class="flex-row">${st.badges.map(b => `<span class="badge badge-yellow" style="font-size:0.86rem;padding:6px 12px;">${esc(b)}</span>`).join('')}</div>
+      </div>
+      <div class="card">
+        <div class="flex-between mb-12">
+          <div>
+            <h3 style="margin:0;font-family:var(--font-display);">🟩 My Monthly Attendance Calendar</h3>
+            <div class="muted" style="font-size:0.8rem;">Keep your green streak going! Overall: ${att.present}P · ${att.late}L · ${att.absent}A</div>
+          </div>
+          <span class="badge ${att.pct===null?'badge-neutral':att.pct>=85?'badge-mint':att.pct>=70?'badge-yellow':'badge-coral'}">${att.pct!==null?att.pct+'% Overall':'No records yet'}</span>
+        </div>
+        ${renderMonthSwitcherBar(getSelectedAttendanceMonth())}
+        <div style="max-width:460px;">
+          ${renderAttendanceCalendarGrid(session, getSelectedAttendanceMonth(), { hideHeader: true })}
+        </div>
       </div>
     `;
   }
@@ -3055,7 +3578,8 @@ ${esc(sub.answers._sheetResponse)}</div>` : ''}
       };
     };
 
-    c.querySelectorAll('[data-qtab]').forEach(b => { b.onclick = () => { state.ui.qbankTab = b.dataset.qtab; saveData(); renderApp(); }; });
+    c.querySelectorAll('[data-qtab]:not([data-goto])').forEach(b => { b.onclick = () => { state.ui.qbankTab = b.dataset.qtab; saveData(); renderApp(); }; });
+    c.querySelectorAll('[data-hwsubj]').forEach(b => { b.onclick = () => { state.ui.hwSubjFilter = b.dataset.hwsubj; saveData(); renderApp(); }; });
     const openQuestionModal = (existing) => {
       const cls = getActiveClass();
       const q = existing || { grade: cls.grade, subject: 'Math', type: 'MCQ', marks: 1, prompt: '', options: ['', '', '', ''], answer: '', explanation: '' };
@@ -3237,7 +3761,17 @@ ${esc(sub.answers._sheetResponse)}</div>` : ''}
     });
 
     const attPicker = document.getElementById('attDatePicker');
-    if (attPicker) attPicker.onchange = () => { state.ui.attendanceDate = attPicker.value; saveData(); renderApp(); };
+    if (attPicker) attPicker.onchange = () => {
+      state.ui.attendanceDate = attPicker.value;
+      if (attPicker.value && attPicker.value.length >= 7) state.ui.attMonth = attPicker.value.slice(0, 7);
+      saveData(); renderApp();
+    };
+    c.querySelectorAll('.btn-att-month-prev').forEach(b => {
+      b.onclick = () => { state.ui.attMonth = shiftMonthStr(getSelectedAttendanceMonth(), -1); saveData(); renderApp(); };
+    });
+    c.querySelectorAll('.btn-att-month-next').forEach(b => {
+      b.onclick = () => { state.ui.attMonth = shiftMonthStr(getSelectedAttendanceMonth(), 1); saveData(); renderApp(); };
+    });
     const btnAllPres = document.getElementById('btnMarkAllPresent');
     if (btnAllPres) btnAllPres.onclick = () => {
       const cls = getActiveClass();

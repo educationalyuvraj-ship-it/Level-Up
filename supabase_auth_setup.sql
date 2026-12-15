@@ -547,3 +547,65 @@ drop policy if exists "Admins delete non-admin profiles" on public.profiles;
 create policy "Admins delete non-admin profiles" on public.profiles for delete
   to authenticated
   using (public.is_admin() and role <> 'admin');
+
+-- ============================================================================
+-- MULTI-SUBJECT STARTER QUESTIONS & HOMEWORK SEED (Math, EVS, English, Hindi)
+-- ============================================================================
+
+insert into public.questions (id, grade, subject, type, difficulty, marks, competency, prompt, options, answer, explanation) values
+  ('q4m1', 4, 'Math', 'MCQ', 'Easy', 1, 'M401: Fractions', 'Which fraction is equivalent to half (1/2) of a chocolate bar divided into 8 equal pieces?', '["2/8","4/8","5/8","6/8"]'::jsonb, '4/8', 'Half of 8 equal pieces is 4 pieces, so 4/8 = 1/2.'),
+  ('q4m2', 4, 'Math', 'MCQ', 'Medium', 1, 'M402: Perimeter & Area', 'A rectangular classroom rug is 7 m long and 4 m wide. What is its perimeter?', '["11 m","22 m","28 m","18 m"]'::jsonb, '22 m', 'Perimeter = 2 x (7 + 4) = 22 m.'),
+  ('q4m3', 4, 'Math', 'Short Answer', 'Medium', 2, 'M403: Multi-digit Ops', 'A school library packed 24 storybooks into each of 15 boxes. How many storybooks were packed in total?', '[]'::jsonb, '360', '24 x 15 = 360 storybooks.'),
+  ('q4v1', 4, 'EVS', 'MCQ', 'Easy', 1, 'EVS401: Water Cycle', 'In the water cycle, what is the process called when water vapour cools to form clouds?', '["Evaporation","Condensation","Filtration","Freezing"]'::jsonb, 'Condensation', 'Cooling water vapour turns into droplets during condensation.'),
+  ('q4v2', 4, 'EVS', 'MCQ', 'Easy', 1, 'EVS402: Plants', 'Which part of a plant absorbs water and minerals from the soil?', '["Leaves","Roots","Flowers","Stem"]'::jsonb, 'Roots', 'Roots hold the plant firmly and absorb water and minerals from the soil.'),
+  ('q4v3', 4, 'EVS', 'True/False', 'Easy', 1, 'EVS401: Water Cycle', 'True or False: Boiling water kills harmful germs and makes it safer to drink.', '["True","False"]'::jsonb, 'True', 'Boiling water for a few minutes kills disease-causing germs.'),
+  ('q4e1', 4, 'English', 'MCQ', 'Easy', 1, 'E402: Tenses', 'Choose the correct past tense verb: "Yesterday, Aarav ____ a colorful kite in the park."', '["fly","flies","flew","flying"]'::jsonb, 'flew', '"Flew" is the simple past tense of "fly".'),
+  ('q4e2', 4, 'English', 'MCQ', 'Easy', 1, 'E403: Pronouns', 'Fill in the blank: "Meera loves reading. ____ visits the library every Friday."', '["He","She","They","It"]'::jsonb, 'She', '"She" is the correct singular pronoun for Meera.'),
+  ('q4e3', 4, 'English', 'MCQ', 'Medium', 1, 'E404: Vocabulary', 'Which word is the opposite (antonym) of "generous"?', '["Kind","Selfish","Happy","Brave"]'::jsonb, 'Selfish', '"Selfish" means the opposite of generous.'),
+  ('q4h1', 4, 'Hindi', 'MCQ', 'Easy', 1, 'H401: विशेषण', '"बगीचे में सुंदर फूल खिले हैं।" इस वाक्य में विशेषण शब्द कौन-सा है?', '["बगीचे","सुंदर","फूल","खिले"]'::jsonb, 'सुंदर', '"सुंदर" फूल की विशेषता बताता है।'),
+  ('q4h2', 4, 'Hindi', 'MCQ', 'Easy', 1, 'H402: विलोम शब्द', '"प्रकाश" शब्द का सही विलोम (उल्टा) शब्द क्या है?', '["उजाला","अंधकार","सूरज","चमक"]'::jsonb, 'अंधकार', 'प्रकाश का विलोम शब्द अंधकार होता है।'),
+  ('q4h3', 4, 'Hindi', 'MCQ', 'Easy', 1, 'H403: वचन', '"तितली" शब्द का बहुवचन रूप क्या होगा?', '["तितलियाँ","तितलिये","तितलीयाँ","तितलों"]'::jsonb, 'तितलियाँ', 'ईकारांत स्त्रीलिंग शब्दों का बहुवचन "इयाँ" जोड़कर बनता है।'),
+  ('q3m1', 3, 'Math', 'MCQ', 'Easy', 1, 'M301: Multiplication', '6 baskets with 8 mangoes each = how many mangoes?', '["42","48","54","36"]'::jsonb, '48', '6 x 8 = 48.'),
+  ('q5m1', 5, 'Math', 'MCQ', 'Medium', 1, 'M501: Decimals', 'Convert 3/4 into a decimal.', '["0.25","0.50","0.75","0.80"]'::jsonb, '0.75', '3 / 4 = 0.75.')
+on conflict (id) do nothing;
+
+insert into public.assignments (id, class_id, subject, title, instructions, due_date, published, retry_policy, target_mode, question_ids) values
+  ('asg_1', 'cls_4a', 'Math', 'Class 4 Math Checkpoint: Fractions & Perimeter', 'Read each question carefully! Up to 2 attempts allowed.', '2026-12-22', true, '2', 'class', '["q4m1","q4m2","q4m3"]'::jsonb),
+  ('asg_2', 'cls_4a', 'EVS', 'EVS Explorer: Water Cycle & Plant Roots', 'Explore nature and answer all 3 EVS questions!', '2026-12-23', true, '2', 'class', '["q4v1","q4v2","q4v3"]'::jsonb),
+  ('asg_3', 'cls_4a', 'English', 'English Grammar Quest: Tenses & Vocabulary', 'Choose the best word to complete each sentence.', '2026-12-24', true, '2', 'class', '["q4e1","q4e2","q4e3"]'::jsonb),
+  ('asg_4', 'cls_4a', 'Hindi', 'हिन्दी अभ्यास: विशेषण, विलोम और वचन', 'प्रत्येक प्रश्न को ध्यान से पढ़ें और सही विकल्प चुनें।', '2026-12-25', true, '2', 'class', '["q4h1","q4h2","q4h3"]'::jsonb),
+  ('asg_5', 'cls_3a', 'Math', 'Class 3 Math: Fun with Multiplication', 'Solve the mango basket multiplication problem!', '2026-12-24', true, '2', 'class', '["q3m1"]'::jsonb),
+  ('asg_6', 'cls_5a', 'Math', 'Class 5 Math: Fractions to Decimals', 'Convert the fraction accurately into a decimal.', '2026-12-24', true, '2', 'class', '["q5m1"]'::jsonb)
+on conflict (id) do nothing;
+
+-- ============================================================================
+-- CLASS 4A EXPANDED HOMEWORK & QUIZZES PACK (Math, EVS, English, Hindi)
+-- ============================================================================
+
+insert into public.questions (id, grade, subject, type, difficulty, marks, competency, prompt, options, answer, explanation) values
+  ('q4m4', 4, 'Math', 'MCQ', 'Easy', 1, 'M404: Time & Clocks', 'A school assembly starts at 8:15 AM and lasts 35 minutes. What time does it finish?', '["8:40 AM","8:45 AM","8:50 AM","9:00 AM"]'::jsonb, '8:50 AM', '15 + 35 = 50 minutes, so the assembly ends at 8:50 AM.'),
+  ('q4m5', 4, 'Math', 'MCQ', 'Easy', 1, 'M405: Money', 'Riya buys 3 notebooks at Rs. 25 each and gives a Rs. 100 note. How much change will she get back?', '["Rs. 15","Rs. 20","Rs. 25","Rs. 35"]'::jsonb, 'Rs. 25', '3 x 25 = Rs. 75, and 100 - 75 = Rs. 25 change.'),
+  ('q4m6', 4, 'Math', 'MCQ', 'Medium', 1, 'M406: Division', 'If 96 crayons are shared equally among 8 art boxes, how many crayons go in each box?', '["10","11","12","14"]'::jsonb, '12', '96 / 8 = 12 crayons per box.'),
+  ('q4m7', 4, 'Math', 'MCQ', 'Medium', 1, 'M402: Geometry', 'How many right angles does a square have?', '["2","3","4","6"]'::jsonb, '4', 'Every corner of a square forms a 90-degree right angle, making 4 right angles.'),
+  ('q4v4', 4, 'EVS', 'MCQ', 'Easy', 1, 'EVS403: Nutrition', 'Which nutrient helps our body grow and repair muscles?', '["Proteins","Fats","Water","Salt"]'::jsonb, 'Proteins', 'Proteins (found in pulses, milk, eggs, and nuts) are body-building foods.'),
+  ('q4v5', 4, 'EVS', 'MCQ', 'Easy', 1, 'EVS404: Animals', 'Which animal is known as the "Ship of the Desert" because it can store fat in its hump?', '["Horse","Camel","Elephant","Zebra"]'::jsonb, 'Camel', 'Camels are adapted to hot deserts and can travel long distances without water.'),
+  ('q4v6', 4, 'EVS', 'MCQ', 'Easy', 1, 'EVS405: Solar System', 'Which planet is known as the Red Planet?', '["Venus","Mars","Jupiter","Saturn"]'::jsonb, 'Mars', 'Mars looks reddish because of iron oxide (rust) on its surface.'),
+  ('q4v7', 4, 'EVS', 'True/False', 'Easy', 1, 'EVS406: Conservation', 'True or False: Turning off the tap while brushing your teeth helps save litres of clean water every day.', '["True","False"]'::jsonb, 'True', 'Closing the tap while brushing saves around 6 to 10 litres of water each time.'),
+  ('q4e4', 4, 'English', 'MCQ', 'Easy', 1, 'E405: Adjectives', 'Identify the adjective in the sentence: "The playful puppy chased the red ball."', '["chased","puppy","playful","ball"]'::jsonb, 'playful', '"Playful" describes the noun "puppy", so it is an adjective.'),
+  ('q4e5', 4, 'English', 'MCQ', 'Easy', 1, 'E406: Prepositions', 'Choose the correct preposition: "The owl is sitting ____ the branch of the mango tree."', '["on","into","between","under"]'::jsonb, 'on', 'We use "on" when something rests on top of a surface like a branch.'),
+  ('q4e6', 4, 'English', 'MCQ', 'Easy', 1, 'E407: Plurals', 'What is the correct plural form of the word "leaf"?', '["leafs","leaves","leafes","leavs"]'::jsonb, 'leaves', 'Many nouns ending in -f change to -ves in the plural: leaf -> leaves.'),
+  ('q4e7', 4, 'English', 'MCQ', 'Medium', 1, 'E408: Punctuation', 'Which sentence uses punctuation correctly?', '["where is my school bag.","Where is my school bag?","where is my school bag!","Where is my school bag,"]'::jsonb, 'Where is my school bag?', 'A question starts with a capital letter and ends with a question mark (?).'),
+  ('q4h4', 4, 'Hindi', 'MCQ', 'Easy', 1, 'H404: पर्यायवाची', '"सूर्य" शब्द का सही पर्यायवाची शब्द कौन-सा है?', '["चाँद","रवि","बादल","नदी"]'::jsonb, 'रवि', 'सूर्य के पर्यायवाची रवि, दिनकर और भास्कर होते हैं।'),
+  ('q4h5', 4, 'Hindi', 'MCQ', 'Easy', 1, 'H405: संज्ञा', '"हिमालय भारत का सबसे ऊँचा पर्वत है।" इस वाक्य में व्यक्तिवाचक संज्ञा कौन-सी है?', '["ऊँचा","पर्वत","हिमालय","सबसे"]'::jsonb, 'हिमालय', 'हिमालय एक विशेष पर्वत का नाम है, इसलिए यह व्यक्तिवाचक संज्ञा है।'),
+  ('q4h6', 4, 'Hindi', 'MCQ', 'Easy', 1, 'H406: लिंग', '"शेर" शब्द का सही स्त्रीलिंग रूप क्या है?', '["शेरनी","शेरी","शेरिनी","शेरा"]'::jsonb, 'शेरनी', 'शेर का स्त्रीलिंग रूप शेरनी होता है।'),
+  ('q4h7', 4, 'Hindi', 'MCQ', 'Medium', 1, 'H407: मुहावरे', '"आँखों का तारा" मुहावरे का सही अर्थ क्या है?', '["बहुत दूर होना","बहुत प्यारा होना","नींद आना","गुस्सा होना"]'::jsonb, 'बहुत प्यारा होना', '"आँखों का तारा" का अर्थ होता है — अत्यंत प्रिय या बहुत प्यारा होना।')
+on conflict (id) do nothing;
+
+insert into public.assignments (id, class_id, subject, title, instructions, due_date, published, retry_policy, target_mode, question_ids) values
+  ('asg_7', 'cls_4a', 'Math', 'Math Speed Quiz: Time, Money & Division', 'Test your speed on clocks, money change, division, and shapes!', '2026-12-23', true, '2', 'class', '["q4m4","q4m5","q4m6","q4m7"]'::jsonb),
+  ('asg_8', 'cls_4a', 'EVS', 'EVS Quiz: Healthy Food, Animals & Planet Earth', 'Answer all 4 exciting science & nature quiz questions!', '2026-12-24', true, '2', 'class', '["q4v4","q4v5","q4v6","q4v7"]'::jsonb),
+  ('asg_9', 'cls_4a', 'English', 'English Quiz: Adjectives, Prepositions & Plurals', 'Read each sentence carefully and pick the right grammar rule.', '2026-12-25', true, '2', 'class', '["q4e4","q4e5","q4e6","q4e7"]'::jsonb),
+  ('asg_10', 'cls_4a', 'Hindi', 'हिन्दी क्विज़: पर्यायवाची, संज्ञा, लिंग और मुहावरे', 'सभी 4 प्रश्नों को ध्यान से पढ़ें और सही उत्तर चुनें।', '2026-12-26', true, '2', 'class', '["q4h4","q4h5","q4h6","q4h7"]'::jsonb),
+  ('asg_11', 'cls_4a', 'Math', 'Class 4A Weekend Math Challenge', 'Mix of fractions, time, division, and geometry practice!', '2026-12-27', true, 'unlimited', 'class', '["q4m1","q4m4","q4m6","q4m7"]'::jsonb),
+  ('asg_12', 'cls_4a', 'EVS', 'Class 4A Nature & Environment Worksheet', 'Water cycle, plant roots, desert animals, and saving water.', '2026-12-28', true, 'unlimited', 'class', '["q4v1","q4v2","q4v5","q4v7"]'::jsonb)
+on conflict (id) do nothing;
