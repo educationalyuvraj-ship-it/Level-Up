@@ -652,6 +652,77 @@ tr:last-child td { border-bottom: none; }
   function isCloudConnected() { return !!supabaseClient; }
   function isLiveCloudSession() { return !!(supabaseClient && session && session.provider === 'supabase'); }
 
+  async function adminProvisionAccount({ role, name, email, password, classId, avatar, subject }) {
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    const cleanName = String(name || '').trim();
+    const assignedClass = role === 'student' ? state.classes.find(c => c.id === classId && !c.archived) : null;
+    if (role === 'student' && !assignedClass) {
+      return { ok: false, error: 'Please select an active class for the student.' };
+    }
+    if (state.authAccounts.some(a => a.email.toLowerCase() === cleanEmail)) {
+      return { ok: false, error: 'An account with this email already exists in the school roster.' };
+    }
+
+    let createdId = uid(role === 'teacher' ? 'tch' : 'stu');
+    let cloudCreated = false;
+    let needsEmailConfirm = false;
+
+    // If connected to live Supabase, create the real Auth user via an ephemeral non-persisting client
+    // so the Admin's own active session is NEVER overwritten or signed out.
+    if (isCloudConnected() && typeof window.supabase !== 'undefined' && window.supabase.createClient) {
+      try {
+        const tempClient = window.supabase.createClient(DEFAULT_SUPABASE_URL, DEFAULT_SUPABASE_ANON_KEY, {
+          auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false, storageKey: 'levelup_admin_provision_tmp' }
+        });
+        const inviteCode = role === 'teacher' ? state.teacherInviteCode : assignedClass.joinCode;
+        const { data, error } = await tempClient.auth.signUp({
+          email: cleanEmail,
+          password,
+          options: {
+            data: {
+              full_name: cleanName,
+              role,
+              class_id: assignedClass ? assignedClass.id : null,
+              invite_code: inviteCode
+            }
+          }
+        });
+        if (error) {
+          return { ok: false, error: 'Supabase account creation failed: ' + error.message };
+        }
+        if (data && data.user && data.user.id) {
+          createdId = data.user.id;
+          cloudCreated = true;
+          needsEmailConfirm = !data.session;
+          // Update chosen avatar in profiles if admin picked a custom one
+          if (avatar && isLiveCloudSession()) {
+            try {
+              await supabaseClient.from('profiles').update({ avatar }).eq('id', createdId);
+            } catch (_) {}
+          }
+        }
+      } catch (err) {
+        return { ok: false, error: 'Cloud sign-up error: ' + err.message };
+      }
+    }
+
+    const pwHash = await hashPassword(password, cleanEmail);
+    const newAcc = {
+      id: createdId,
+      role,
+      name: cleanName,
+      email: cleanEmail,
+      avatar: avatar || (role === 'teacher' ? '👩‍🏫' : '🦊'),
+      subject: role === 'teacher' ? (subject || 'Primary') : undefined,
+      classId: assignedClass ? assignedClass.id : undefined,
+      roll: assignedClass ? getStudentsInClass(assignedClass.id).length + 1 : undefined,
+      pwHash
+    };
+    state.authAccounts.push(newAcc);
+    saveData();
+    return { ok: true, account: newAcc, cloudCreated, needsEmailConfirm, className: assignedClass ? assignedClass.name : '' };
+  }
+
   async function cloudWrite(label, opPromise) {
     if (!isLiveCloudSession()) {
       if (session && session.provider === 'local') {
@@ -2371,15 +2442,19 @@ tr:last-child td { border-bottom: none; }
     });
     return `
       <div class="section-header">
-        <h1 class="section-title">👥 Registered School Accounts (${filtered.length}/${state.authAccounts.length})</h1>
+        <div>
+          <h1 class="section-title">👥 Registered School Accounts (${filtered.length}/${state.authAccounts.length})</h1>
+          <div class="muted" style="font-size:0.84rem;">Create ready-to-use Teacher and Student login accounts or manage existing class rosters.</div>
+        </div>
         <div class="flex-row">
-          <input class="input" id="rosterSearchInp" value="${esc(state.ui.rosterSearch || '')}" placeholder="Search name or email..." style="max-width:210px;">
-          <select class="select" id="rosterRoleSel" style="max-width:150px;">
+          <input class="input" id="rosterSearchInp" value="${esc(state.ui.rosterSearch || '')}" placeholder="Search name or email..." style="max-width:190px;">
+          <select class="select" id="rosterRoleSel" style="max-width:138px;">
             <option value="all" ${rf==='all'?'selected':''}>All Roles</option>
             <option value="admin" ${rf==='admin'?'selected':''}>Admin</option>
             <option value="teacher" ${rf==='teacher'?'selected':''}>Teacher</option>
             <option value="student" ${rf==='student'?'selected':''}>Student</option>
           </select>
+          <button class="btn btn-primary mobile-full" id="btnAdminCreateAccount" type="button">➕ Create Account</button>
         </div>
       </div>
       <div class="card">
@@ -3437,6 +3512,143 @@ ${esc(sub.answers._sheetResponse)}</div>` : ''}
     if (rSearch) rSearch.oninput = () => { state.ui.rosterSearch = rSearch.value; renderApp(); const el = document.getElementById('rosterSearchInp'); if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } };
     const rRole = document.getElementById('rosterRoleSel');
     if (rRole) rRole.onchange = () => { state.ui.rosterRole = rRole.value; renderApp(); };
+    const btnAdmCreateAcc = document.getElementById('btnAdminCreateAccount');
+    if (btnAdmCreateAcc) btnAdmCreateAcc.onclick = () => {
+      const activeClasses = state.classes.filter(cl => !cl.archived);
+      const teacherAvatars = ['👩‍🏫','👨‍🏫','🦉','📚','🌟'];
+      const studentAvatars = ['🦊','🐰','🦁','🐼','🦋','🐥'];
+      let chosenRole = 'teacher';
+      let chosenAvatar = teacherAvatars[0];
+
+      const renderAvatarChoices = () => {
+        const list = chosenRole === 'teacher' ? teacherAvatars : studentAvatars;
+        if (!list.includes(chosenAvatar)) chosenAvatar = list[0];
+        const wrap = document.getElementById('admNewAccAvatars');
+        if (!wrap) return;
+        wrap.innerHTML = list.map(av => `<button type="button" class="btn btn-sm ${av===chosenAvatar?'btn-primary':'btn-soft'} btn-pick-av" data-av="${av}" style="min-height:38px;font-size:1.15rem;padding:4px 10px;">${av}</button>`).join('');
+        wrap.querySelectorAll('.btn-pick-av').forEach(b => {
+          b.onclick = () => { chosenAvatar = b.dataset.av; renderAvatarChoices(); };
+        });
+      };
+
+      openModal('➕ Create Teacher or Student Account', `
+        <div class="callout ${isCloudConnected() ? 'callout-mint' : 'callout-yellow'} mb-12" style="font-size:0.82rem;">
+          <span>${isCloudConnected() ? '☁️' : '🔐'}</span>
+          <div>${isCloudConnected() ? 'Creates a real Supabase login account without signing you out of Admin.' : 'Creates a local salted-hash login account immediately ready for Sign In.'}</div>
+        </div>
+        <div class="form-grid">
+          <div class="field">
+            <label>Account Role</label>
+            <select class="select" id="admNewAccRole">
+              <option value="teacher">👩‍🏫 Teacher</option>
+              <option value="student">🎒 Student</option>
+            </select>
+          </div>
+          <div class="field" id="admNewAccClassWrap" style="display:none;">
+            <label>Assign Class</label>
+            <select class="select" id="admNewAccClass">
+              ${activeClasses.map(cl => `<option value="${cl.id}">${esc(cl.name)} (${esc(cl.joinCode)})</option>`).join('')}
+            </select>
+          </div>
+          <div class="field" id="admNewAccSubjWrap">
+            <label>Subject / Focus (optional)</label>
+            <input class="input" id="admNewAccSubj" placeholder="e.g., Math &amp; EVS">
+          </div>
+          <div class="field full">
+            <label>Full Name</label>
+            <input class="input" id="admNewAccName" placeholder="e.g., Priya Sharma">
+          </div>
+          <div class="field full">
+            <label>School Email (used to Sign In)</label>
+            <input class="input" type="email" id="admNewAccEmail" placeholder="e.g., priya@levelup.edu">
+          </div>
+          <div class="field full">
+            <label>Login Password (min 6 characters)</label>
+            <div class="flex-row" style="gap:8px;">
+              <input class="input" type="text" id="admNewAccPass" placeholder="Enter password or click Generate" style="flex:1;">
+              <button class="btn btn-soft btn-sm" id="btnGenAccPass" type="button" style="min-height:44px;white-space:nowrap;">🎲 Generate</button>
+            </div>
+          </div>
+          <div class="field full">
+            <label>Avatar</label>
+            <div class="flex-row" id="admNewAccAvatars" style="gap:6px;"></div>
+          </div>
+        </div>
+        <div id="admNewAccErr" class="muted" style="color:#b42334;font-weight:700;font-size:0.84rem;margin-top:10px;display:none;"></div>
+        <div class="flex-row mt-18">
+          <button class="btn btn-mint mobile-full" id="btnSubmitNewAcc" type="button">✅ Create Account</button>
+          <button class="btn btn-soft" id="btnCancelNewAcc" type="button">Cancel</button>
+        </div>
+      `, 560);
+
+      renderAvatarChoices();
+      const roleSel = document.getElementById('admNewAccRole');
+      const clsWrap = document.getElementById('admNewAccClassWrap');
+      const subjWrap = document.getElementById('admNewAccSubjWrap');
+      roleSel.onchange = () => {
+        chosenRole = roleSel.value;
+        clsWrap.style.display = chosenRole === 'student' ? '' : 'none';
+        subjWrap.style.display = chosenRole === 'teacher' ? '' : 'none';
+        renderAvatarChoices();
+      };
+      document.getElementById('btnGenAccPass').onclick = () => {
+        const words = ['owl','star','leaf','sun','book','kite'];
+        const w = words[Math.floor(Math.random() * words.length)];
+        const n = 1000 + Math.floor(Math.random() * 9000);
+        document.getElementById('admNewAccPass').value = `${w}${n}`;
+      };
+      document.getElementById('btnCancelNewAcc').onclick = closeModal;
+      document.getElementById('btnSubmitNewAcc').onclick = async () => {
+        const errEl = document.getElementById('admNewAccErr');
+        const showErr = (msg) => { errEl.textContent = msg; errEl.style.display = 'block'; };
+        errEl.style.display = 'none';
+
+        const role = roleSel.value;
+        const name = (document.getElementById('admNewAccName').value || '').trim();
+        const email = (document.getElementById('admNewAccEmail').value || '').trim().toLowerCase();
+        const password = (document.getElementById('admNewAccPass').value || '').trim();
+        const classId = document.getElementById('admNewAccClass') ? document.getElementById('admNewAccClass').value : '';
+        const subject = (document.getElementById('admNewAccSubj').value || '').trim();
+
+        if (name.length < 2) return showErr('Please enter the user\'s full name.');
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return showErr('Please enter a valid email address.');
+        if (password.length < 6) return showErr('Password must be at least 6 characters.');
+
+        const btn = document.getElementById('btnSubmitNewAcc');
+        btn.disabled = true;
+        btn.textContent = '⏳ Creating account...';
+
+        const res = await adminProvisionAccount({ role, name, email, password, classId, avatar: chosenAvatar, subject });
+        if (!res.ok) {
+          btn.disabled = false;
+          btn.textContent = '✅ Create Account';
+          return showErr(res.error || 'Could not create account.');
+        }
+
+        renderApp();
+        const credsText = `LevelUp Login (${role.toUpperCase()})\nName: ${name}${res.className ? '\nClass: ' + res.className : ''}\nEmail: ${email}\nPassword: ${password}`;
+        openModal('🎉 Account Created & Ready!', `
+          <div class="callout callout-mint mb-12">
+            <span>✅</span>
+            <div><strong>${esc(name)}</strong> (${esc(role.toUpperCase())}${res.className ? ' · ' + esc(res.className) : ''}) can now sign in with these credentials.</div>
+          </div>
+          ${res.needsEmailConfirm ? '<div class="callout callout-yellow mb-12" style="font-size:0.82rem;"><span>📧</span><div>Supabase Email Confirmation is currently enabled on your project — either confirm the email or disable <strong>Confirm Email</strong> in Supabase Auth settings for instant login.</div></div>' : ''}
+          <div style="background:var(--school-cream-soft);border:1.5px solid #e6dcc8;border-radius:14px;padding:13px 15px;font-size:0.9rem;line-height:1.65;">
+            <div><strong>Role:</strong> ${esc(role.toUpperCase())}</div>
+            ${res.className ? `<div><strong>Class:</strong> ${esc(res.className)}</div>` : ''}
+            <div><strong>Email:</strong> <code>${esc(email)}</code></div>
+            <div><strong>Password:</strong> <code>${esc(password)}</code></div>
+          </div>
+          <div class="flex-row mt-18">
+            <button class="btn btn-primary" id="btnCopyNewCreds" type="button">📋 Copy Login Details</button>
+            <button class="btn btn-soft" id="btnDoneNewAcc" type="button">Done</button>
+          </div>
+        `, 500);
+        document.getElementById('btnCopyNewCreds').onclick = () => copyText(credsText);
+        document.getElementById('btnDoneNewAcc').onclick = closeModal;
+        toast(`Created ${role} account for ${name}!`);
+      };
+    };
     c.querySelectorAll('.sel-reassign-stu').forEach(sel => {
       sel.onchange = () => {
         const u = state.authAccounts.find(x => x.id === sel.dataset.uid);
