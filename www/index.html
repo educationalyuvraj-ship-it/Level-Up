@@ -509,8 +509,9 @@ tr:last-child td { border-bottom: none; }
     if (!supabaseClient) return false;
     try {
       const liveMode = isLiveCloudSession();
-      const [settingsRes, classesRes, profilesRes, questionsRes, assignRes, subRes, tasksRes, recsRes, attRes, lessonsRes, noticesRes] = await Promise.all([
+      const [settingsRes, pubSchoolRes, classesRes, profilesRes, questionsRes, assignRes, subRes, tasksRes, recsRes, attRes, lessonsRes, noticesRes, chaptersRes, weeklyRes, resourcesRes] = await Promise.all([
         supabaseClient.from('school_settings').select('teacher_invite_code, school_name').eq('id', 1).maybeSingle(),
+        supabaseClient.rpc('get_public_school_info'),
         supabaseClient.from('classes').select('*').order('id'),
         supabaseClient.from('profiles').select('*').order('created_at', { ascending: true }),
         supabaseClient.from('questions').select('*').order('created_at', { ascending: false }),
@@ -520,16 +521,29 @@ tr:last-child td { border-bottom: none; }
         supabaseClient.from('recommendations').select('*').order('created_at', { ascending: false }),
         supabaseClient.from('attendance').select('*'),
         supabaseClient.from('lessons').select('*').order('created_at', { ascending: false }),
-        supabaseClient.from('notices').select('*').order('created_at', { ascending: false })
+        supabaseClient.from('notices').select('*').order('created_at', { ascending: false }),
+        supabaseClient.from('chapters').select('*'),
+        supabaseClient.from('weekly_plan').select('*').order('created_at', { ascending: false }),
+        supabaseClient.from('resources').select('*').order('created_at', { ascending: false })
       ]);
 
       const anyTableOk = !classesRes.error || !assignRes.error || !subRes.error || !profilesRes.error;
       cloudSyncState.tablesReady = anyTableOk;
       if (!anyTableOk) return false;
 
+      if (!pubSchoolRes.error && pubSchoolRes.data && pubSchoolRes.data.school_name) {
+        state.schoolName = pubSchoolRes.data.school_name;
+      }
       if (!settingsRes.error && settingsRes.data) {
         if (settingsRes.data.teacher_invite_code) state.teacherInviteCode = String(settingsRes.data.teacher_invite_code).toUpperCase();
         if (settingsRes.data.school_name) state.schoolName = settingsRes.data.school_name;
+      }
+      if (!chaptersRes.error && Array.isArray(chaptersRes.data) && chaptersRes.data.length) {
+        chaptersRes.data.forEach(rc => {
+          const ex = state.chapters.find(c => c.id === rc.id);
+          if (ex) ex.status = rc.status || ex.status;
+          else state.chapters.push({ id: rc.id, grade: Number(rc.grade) || 4, subject: rc.subject, title: rc.title, status: rc.status, outcome: rc.outcome || 'NCERT' });
+        });
       }
 
       if (!classesRes.error && Array.isArray(classesRes.data) && classesRes.data.length) {
@@ -547,11 +561,20 @@ tr:last-child td { border-bottom: none; }
       }
 
       if (!profilesRes.error && Array.isArray(profilesRes.data)) {
-        const mappedProfiles = profilesRes.data.map((p, idx) => ({
-          id: p.id, role: p.role, name: p.full_name || p.email.split('@')[0], email: p.email,
-          avatar: p.avatar || (p.role === 'admin' ? '👩‍💼' : p.role === 'teacher' ? '👩‍🏫' : '🦊'),
-          subject: p.subject || undefined, classId: p.class_id || null, roll: idx + 1, isCloudProfile: true
-        }));
+        if (!state.studentStats) state.studentStats = {};
+        const mappedProfiles = profilesRes.data.map((p, idx) => {
+          if (p.role === 'student') {
+            state.studentStats[p.id] = {
+              stars: Number(p.stars ?? 20),
+              badges: Array.isArray(p.badges) && p.badges.length ? p.badges : ['🌱 New Explorer']
+            };
+          }
+          return {
+            id: p.id, role: p.role, name: p.full_name || p.email.split('@')[0], email: p.email,
+            avatar: p.avatar || (p.role === 'admin' ? '👩‍💼' : p.role === 'teacher' ? '👩‍🏫' : '🦊'),
+            subject: p.subject || undefined, classId: p.class_id || null, roll: idx + 1, isCloudProfile: true
+          };
+        });
         if (liveMode) state.authAccounts = mappedProfiles;
         else mappedProfiles.forEach(mp => { const ex = state.authAccounts.find(a => a.id === mp.id || a.email.toLowerCase() === mp.email.toLowerCase()); if (ex) Object.assign(ex, mp); else state.authAccounts.push(mp); });
       }
@@ -590,6 +613,7 @@ tr:last-child td { border-bottom: none; }
           state.hwProgress[key] = {
             assignmentId: rs.assignment_id, studentId: rs.student_id, studentName: rs.student_name || 'Student',
             status: rs.status || 'in_progress', answeredCount: rs.answered_count || 0, totalQuestions: rs.total_questions || 0,
+            answers: rs.answers || {},
             score: Number(rs.final_score ?? rs.auto_score ?? 0), maxScore: Number(rs.max_score || 0),
             teacherNote: rs.teacher_note || '',
             updatedAt: rs.updated_at ? new Date(rs.updated_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Live'
@@ -650,6 +674,18 @@ tr:last-child td { border-bottom: none; }
         else mappedNotices.forEach(mn => { const idx = state.notices.findIndex(x => x.id === mn.id); if (idx >= 0) state.notices[idx] = mn; else state.notices.unshift(mn); });
       }
 
+      if (!weeklyRes.error && Array.isArray(weeklyRes.data)) {
+        const mappedWp = weeklyRes.data.map(w => ({ id: w.id, grade: Number(w.grade) || 4, date: w.date || '2026-12-18', day: w.day || '', subject: w.subject || 'Math', topic: w.topic, time: w.time || '10:00 AM' }));
+        if (liveMode) state.weeklyPlan = mappedWp;
+        else mappedWp.forEach(mw => { const idx = (state.weeklyPlan || []).findIndex(x => x.id === mw.id); if (idx >= 0) state.weeklyPlan[idx] = mw; else state.weeklyPlan.unshift(mw); });
+      }
+
+      if (!resourcesRes.error && Array.isArray(resourcesRes.data)) {
+        const mappedRes = resourcesRes.data.map(r => ({ id: r.id, grade: Number(r.grade) || 4, subject: r.subject || 'Math', type: r.type || 'Activity Guide', title: r.title, summary: r.summary || '' }));
+        if (liveMode) state.resources = mappedRes;
+        else mappedRes.forEach(mr => { const idx = (state.resources || []).findIndex(x => x.id === mr.id); if (idx >= 0) state.resources[idx] = mr; else state.resources.unshift(mr); });
+      }
+
       cloudSyncState.lastSync = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
       saveData();
       if (!silent) toast('Synced live data from Supabase Cloud!');
@@ -666,11 +702,37 @@ tr:last-child td { border-bottom: none; }
     }));
   }
 
+  async function pushSchoolName(name) {
+    return cloudWrite('School Name', supabaseClient && supabaseClient.from('school_settings').upsert({
+      id: 1, school_name: name, teacher_invite_code: state.teacherInviteCode || 'LVL-TEACH-2026', updated_at: new Date().toISOString()
+    }));
+  }
+
+  function isUuidStr(v) {
+    return typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
+  }
+
   async function pushClassCode(cls) {
+    const resolvedTeacherId = isUuidStr(cls.teacherId) ? cls.teacherId : (isLiveCloudSession() && session.role === 'teacher' ? session.id : null);
     return cloudWrite('Class Join Code', supabaseClient && supabaseClient.from('classes').upsert({
       id: cls.id, name: cls.name, grade: 'Class ' + cls.grade, section: cls.section || 'A', room: cls.room || 'Classroom',
-      join_code: cls.joinCode, archived: !!cls.archived
+      join_code: cls.joinCode, teacher_id: resolvedTeacherId,
+      archived: !!cls.archived
     }));
+  }
+
+  async function pushChapterToCloud(ch) {
+    return cloudWrite('Chapter Progress', supabaseClient && supabaseClient.from('chapters').upsert({
+      id: ch.id, grade: Number(ch.grade) || 4, subject: ch.subject, title: ch.title, status: ch.status, outcome: ch.outcome || 'NCERT', updated_at: new Date().toISOString()
+    }));
+  }
+
+  async function deleteAssignmentFromCloud(aid) {
+    return cloudWrite('Delete Homework', supabaseClient && supabaseClient.from('assignments').delete().eq('id', aid));
+  }
+
+  async function updateStudentClassInCloud(studentId, newClassId) {
+    return cloudWrite('Reassign Student Class', supabaseClient && supabaseClient.from('profiles').update({ class_id: newClassId }).eq('id', studentId));
   }
 
   async function pushQuestionToCloud(q) {
@@ -701,9 +763,12 @@ tr:last-child td { border-bottom: none; }
     const targetStudentName = (extra && extra.studentName) || session.name;
     const key = `${assignmentId}::${targetStudentId}`;
     const nowLabel = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const existingAns = (state.hwProgress[key] && state.hwProgress[key].answers) || {};
+    const mergedAns = (extra && extra.answers) ? extra.answers : existingAns;
     state.hwProgress[key] = {
       assignmentId, studentId: targetStudentId, studentName: targetStudentName, status,
       answeredCount: (extra && extra.answeredCount) || 0, totalQuestions: (extra && extra.totalQuestions) || 0,
+      answers: mergedAns,
       score: Number((extra && extra.finalScore) ?? (extra && extra.score) ?? 0),
       maxScore: Number((extra && extra.maxScore) || 0), teacherNote: (extra && extra.teacherNote) || '', updatedAt: nowLabel
     };
@@ -714,7 +779,7 @@ tr:last-child td { border-bottom: none; }
       answered_count: (extra && extra.answeredCount) || 0, total_questions: (extra && extra.totalQuestions) || 0,
       auto_score: Number((extra && extra.autoScore) ?? (extra && extra.score) ?? 0),
       final_score: Number((extra && extra.finalScore) ?? (extra && extra.score) ?? 0),
-      max_score: Number((extra && extra.maxScore) || 0), answers: (extra && extra.answers) || {},
+      max_score: Number((extra && extra.maxScore) || 0), answers: mergedAns,
       teacher_note: (extra && extra.teacherNote) || '', updated_at: new Date().toISOString()
     }, { onConflict: 'assignment_id,student_id' }));
   }
@@ -758,10 +823,32 @@ tr:last-child td { border-bottom: none; }
     }));
   }
 
+  async function pushWeeklyPlanToCloud(w) {
+    return cloudWrite('Weekly Plan', supabaseClient && supabaseClient.from('weekly_plan').upsert({
+      id: w.id, grade: Number(w.grade) || 4, date: w.date || '2026-12-18', day: w.day || '',
+      subject: w.subject || 'Math', topic: w.topic, time: w.time || '10:00 AM'
+    }));
+  }
+
+  async function deleteWeeklyPlanFromCloud(wid) {
+    return cloudWrite('Delete Weekly Plan', supabaseClient && supabaseClient.from('weekly_plan').delete().eq('id', wid));
+  }
+
+  async function pushResourceToCloud(r) {
+    return cloudWrite('Learning Resource', supabaseClient && supabaseClient.from('resources').upsert({
+      id: r.id, grade: Number(r.grade) || 4, subject: r.subject || 'Math',
+      type: r.type || 'Activity Guide', title: r.title, summary: r.summary || ''
+    }));
+  }
+
+  async function deleteResourceFromCloud(rid) {
+    return cloudWrite('Delete Resource', supabaseClient && supabaseClient.from('resources').delete().eq('id', rid));
+  }
+
   function startRealtimeSync() {
     if (!supabaseClient || realtimeChannel) return;
     try {
-      const tables = ['school_settings', 'classes', 'profiles', 'questions', 'assignments', 'assignment_submissions', 'admin_tasks', 'recommendations', 'attendance', 'lessons', 'notices'];
+      const tables = ['school_settings', 'classes', 'profiles', 'questions', 'assignments', 'assignment_submissions', 'admin_tasks', 'recommendations', 'attendance', 'lessons', 'notices', 'chapters', 'weekly_plan', 'resources'];
       let ch = supabaseClient.channel('levelup-realtime-all');
       tables.forEach(tbl => {
         ch = ch.on('postgres_changes', { event: '*', schema: 'public', table: tbl }, async (payload) => {
@@ -1061,6 +1148,9 @@ tr:last-child td { border-bottom: none; }
     const st = getStudentStats(sid);
     st.stars = (st.stars || 0) + delta;
     if (badge && !st.badges.includes(badge)) st.badges.push(badge);
+    if (isLiveCloudSession() && session.id === sid) {
+      supabaseClient.rpc('award_student_stars', { p_delta: delta, p_badge: badge || null }).catch(() => {});
+    }
   }
 
   function getQuestionsForAssignment(a) {
@@ -1090,6 +1180,11 @@ tr:last-child td { border-bottom: none; }
   }
 
   function getStudentAttempts(aid, sid) { return state.submissions.filter(s => s.assignmentId === aid && s.studentId === sid); }
+  function getStudentAttemptCount(aid, sid) {
+    const atts = getStudentAttempts(aid, sid);
+    if (!atts.length) return 0;
+    return Math.max(atts.length, ...atts.map(x => Number(x.attempt) || 1));
+  }
   function getMaxAttempts(retryPolicy) {
     const rp = String(retryPolicy || '1').toLowerCase();
     if (rp === 'unlimited') return Infinity;
@@ -1097,8 +1192,7 @@ tr:last-child td { border-bottom: none; }
     return Math.max(1, parseInt(rp, 10) || 1);
   }
   function canStudentRetry(a, sid) {
-    const n = getStudentAttempts(a.id, sid).length;
-    return n < getMaxAttempts(a.retryPolicy);
+    return getStudentAttemptCount(a.id, sid) < getMaxAttempts(a.retryPolicy);
   }
 
   function randomCode(prefix) {
@@ -1511,7 +1605,7 @@ tr:last-child td { border-bottom: none; }
       { id: 'syllabus', icon: '📚', label: 'Syllabus & Lessons' },
       { id: 'qbank', icon: '✨', label: 'Question Bank & Q&A' },
       { id: 'assignments', icon: '📝', label: 'Assignments' },
-      { id: 'review', icon: '✅', label: 'Review & Grading', badge: () => state.submissions.filter(s => s.status === 'Needs Review').length },
+      { id: 'review', icon: '✅', label: 'Review & Grading', badge: () => { const cls = getActiveClass(); const aids = new Set(state.assignments.filter(a => a.classId === cls.id).map(a => a.id)); return state.submissions.filter(s => s.status === 'Needs Review' && aids.has(s.assignmentId)).length; } },
       { id: 'insights', icon: '🌈', label: 'Student Insights', badge: () => state.recommendations.filter(r => r.status === 'pending').length },
       { id: 'attendance', icon: '📅', label: 'Attendance' }
     ],
@@ -1684,9 +1778,13 @@ tr:last-child td { border-bottom: none; }
             <button class="btn btn-soft btn-sm btn-copy-code" data-code="${esc(state.teacherInviteCode)}" type="button">📋 Copy</button>
             <button class="btn btn-primary btn-sm" id="btnRotateTeacherCode" type="button">🔄 Rotate Code</button>
           </div>
-          <div class="flex-row">
+          <div class="flex-row mb-12">
             <input class="input" id="customTeacherCodeInp" placeholder="Custom code (e.g. SUNRISE-2026)" style="max-width:240px;text-transform:uppercase;">
             <button class="btn btn-mint btn-sm" id="btnSetCustomTeacherCode" type="button">✅ Save Code</button>
+          </div>
+          <div class="flex-row" style="padding-top:10px;border-top:1.5px dashed #e6cb7a;">
+            <input class="input" id="schoolNameInp" value="${esc(state.schoolName)}" placeholder="School Name" style="max-width:240px;">
+            <button class="btn btn-soft btn-sm" id="btnSaveSchoolName" type="button">🏫 Rename School</button>
           </div>
         </div>
 
@@ -1709,22 +1807,45 @@ tr:last-child td { border-bottom: none; }
       </div>
 
       <div class="card">
-        <h3 style="margin:0 0 12px;font-family:var(--font-display);">🎒 Per-Class Student Join Codes</h3>
+        <h3 style="margin:0 0 12px;font-family:var(--font-display);">🎒 Per-Class Student Join Codes &amp; Lead Teachers</h3>
         <div class="grid-3">
-          ${state.classes.filter(c=>!c.archived).map(c => `
+          ${state.classes.filter(c=>!c.archived).map(c => {
+            const teachers = state.authAccounts.filter(a => a.role === 'teacher');
+            return `
             <div class="class-card ${GRADE_META[c.grade].cls}">
               <strong>${GRADE_META[c.grade].emoji} ${esc(c.name)}</strong>
               <div class="flex-row">
                 <span class="code-chip">${esc(c.joinCode)}</span>
               </div>
+              <div class="field" style="margin-top:6px;">
+                <label style="font-size:0.74rem;">Lead Teacher</label>
+                <select class="select sel-assign-cls-teacher" data-cid="${c.id}" style="min-height:36px;padding:6px 10px;font-size:0.84rem;">
+                  <option value="">Unassigned</option>
+                  ${teachers.map(t => `<option value="${t.id}" ${c.teacherId === t.id ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}
+                </select>
+              </div>
               <div class="flex-row mt-12">
                 <button class="btn btn-soft btn-sm btn-copy-code" data-code="${esc(c.joinCode)}" type="button">📋 Copy</button>
                 <button class="btn btn-soft btn-sm btn-rotate-cls-code" data-cid="${c.id}" type="button">🔄 Rotate</button>
+                ${state.classes.filter(x=>!x.archived).length > 1 ? `<button class="btn btn-soft btn-sm btn-archive-cls" data-cid="${c.id}" type="button" title="Archive Class">📦</button>` : ''}
               </div>
+            </div>`;
+          }).join('')}
+        </div>
+      </div>
+      ${state.classes.some(c => c.archived) ? `
+      <div class="card" style="background:var(--school-cream-soft);">
+        <h3 style="margin:0 0 10px;font-family:var(--font-display);">📦 Archived Classes (${state.classes.filter(c=>c.archived).length})</h3>
+        <div class="grid-3">
+          ${state.classes.filter(c=>c.archived).map(c => `
+            <div class="card" style="padding:12px;">
+              <strong>${GRADE_META[c.grade].emoji} ${esc(c.name)}</strong>
+              <div class="muted" style="font-size:0.78rem;margin:4px 0 8px;">Code: ${esc(c.joinCode)}</div>
+              <button class="btn btn-mint btn-sm btn-unarchive-cls" data-cid="${c.id}" type="button">♻️ Restore Class</button>
             </div>
           `).join('')}
         </div>
-      </div>
+      </div>` : ''}
     `;
   }
 
@@ -1753,17 +1874,38 @@ tr:last-child td { border-bottom: none; }
   }
 
   function renderAdminRosters() {
+    const q = (state.ui.rosterSearch || '').trim().toLowerCase();
+    const rf = state.ui.rosterRole || 'all';
+    const activeClasses = state.classes.filter(c => !c.archived);
+    const filtered = state.authAccounts.filter(u => {
+      if (rf !== 'all' && u.role !== rf) return false;
+      if (q && !`${u.name} ${u.email}`.toLowerCase().includes(q)) return false;
+      return true;
+    });
     return `
-      <div class="section-header"><h1 class="section-title">👥 Registered School Accounts (${state.authAccounts.length})</h1></div>
+      <div class="section-header">
+        <h1 class="section-title">👥 Registered School Accounts (${filtered.length}/${state.authAccounts.length})</h1>
+        <div class="flex-row">
+          <input class="input" id="rosterSearchInp" value="${esc(state.ui.rosterSearch || '')}" placeholder="Search name or email..." style="max-width:210px;">
+          <select class="select" id="rosterRoleSel" style="max-width:150px;">
+            <option value="all" ${rf==='all'?'selected':''}>All Roles</option>
+            <option value="admin" ${rf==='admin'?'selected':''}>Admin</option>
+            <option value="teacher" ${rf==='teacher'?'selected':''}>Teacher</option>
+            <option value="student" ${rf==='student'?'selected':''}>Student</option>
+          </select>
+        </div>
+      </div>
       <div class="card">
         <div class="table-wrap">
           <table>
-            <thead><tr><th>User</th><th>Email</th><th>Role</th><th>Class</th></tr></thead>
+            <thead><tr><th>User</th><th>Email</th><th>Role</th><th>Assigned Class</th></tr></thead>
             <tbody>
-              ${state.authAccounts.map(u => {
-                const c = state.classes.find(x => x.id === u.classId);
-                return `<tr><td><strong>${esc(u.avatar)} ${esc(u.name)}</strong></td><td>${esc(u.email)}</td><td><span class="badge ${u.role==='admin'?'badge-purple':u.role==='teacher'?'badge-yellow':'badge-mint'}">${esc(u.role.toUpperCase())}</span></td><td>${c ? esc(c.name) : '—'}</td></tr>`;
-              }).join('')}
+              ${filtered.map(u => {
+                const classCell = u.role === 'student'
+                  ? `<select class="select sel-reassign-stu" data-uid="${u.id}" style="min-height:36px;padding:4px 8px;font-size:0.84rem;">${activeClasses.map(c => `<option value="${c.id}" ${c.id===u.classId?'selected':''}>${esc(c.name)}</option>`).join('')}</select>`
+                  : '—';
+                return `<tr><td><strong>${esc(u.avatar)} ${esc(u.name)}</strong></td><td>${esc(u.email)}</td><td><span class="badge ${u.role==='admin'?'badge-purple':u.role==='teacher'?'badge-yellow':'badge-mint'}">${esc(u.role.toUpperCase())}</span></td><td>${classCell}</td></tr>`;
+              }).join('') || '<tr><td colspan="4" class="muted">No matching accounts found.</td></tr>'}
             </tbody>
           </table>
         </div>
@@ -1795,7 +1937,7 @@ tr:last-child td { border-bottom: none; }
       <div class="grid-4">
         <div class="kpi-card kpi-mint"><div class="kpi-label">Students</div><div class="kpi-val">${stus.length}</div></div>
         <div class="kpi-card kpi-yellow"><div class="kpi-label">Assignments</div><div class="kpi-val">${asgs.length}</div></div>
-        <div class="kpi-card kpi-coral"><div class="kpi-label">Needs Review</div><div class="kpi-val">${state.submissions.filter(s=>s.status==='Needs Review').length}</div></div>
+        <div class="kpi-card kpi-coral"><div class="kpi-label">Needs Review</div><div class="kpi-val">${state.submissions.filter(s=>s.status==='Needs Review' && asgs.some(a=>a.id===s.assignmentId)).length}</div></div>
         <div class="kpi-card kpi-purple"><div class="kpi-label">Avg Mastery</div><div class="kpi-val">${avg!==null?avg+'%':'—'}</div></div>
       </div>
     `;
@@ -1807,12 +1949,13 @@ tr:last-child td { border-bottom: none; }
       <div class="section-header"><h1 class="section-title">📌 Assigned Admin Tasks</h1></div>
       <div class="grid-2">
         ${mine.map(t => `<div class="card">
-          <div class="flex-between mb-12"><span class="badge badge-coral">${esc(t.priority)}</span><span class="badge badge-yellow">${esc(t.status)}</span></div>
+          <div class="flex-between mb-12"><span class="badge badge-coral">${esc(t.priority)}</span><span class="badge ${t.verified?'badge-mint':'badge-yellow'}">${esc(t.status)}${t.verified ? ' · ✅ Verified by Principal' : ''}</span></div>
           <h3 style="margin:0 0 6px;font-family:var(--font-display);">${esc(t.title)}</h3>
+          <div class="muted" style="font-size:0.82rem;margin-bottom:10px;">📅 Due: ${esc(t.dueDate)}</div>
           <div class="field mb-12"><label>Status</label><select class="select task-status-sel" data-tid="${t.id}"><option ${t.status==='Pending'?'selected':''}>Pending</option><option ${t.status==='In Progress'?'selected':''}>In Progress</option><option ${t.status==='Completed'?'selected':''}>Completed</option></select></div>
           <div class="field mb-12"><label>Note</label><input class="input task-note-inp" data-tid="${t.id}" value="${esc(t.teacherNote||'')}"></div>
           <button class="btn btn-mint btn-sm btn-save-task-upd" data-tid="${t.id}" type="button">💾 Save Update</button>
-        </div>`).join('')}
+        </div>`).join('') || '<div class="card">No admin tasks assigned to you right now! 🎉</div>'}
       </div>
     `;
   }
@@ -1836,7 +1979,9 @@ tr:last-child td { border-bottom: none; }
             <div class="muted" style="font-size:0.83rem;font-weight:700;">👧👦 ${getStudentsInClass(c.id).length} Students</div>
             <div class="flex-row mt-12">
               <button class="btn ${c.id===activeCls.id?'btn-purple':'btn-soft'} btn-sm btn-select-cls" data-cid="${c.id}" type="button">${c.id===activeCls.id?'Active ✓':'Switch'}</button>
-              <button class="btn btn-soft btn-sm btn-copy-code" data-code="${esc(c.joinCode)}" type="button">📋 Copy Code</button>
+              <button class="btn btn-soft btn-sm btn-copy-code" data-code="${esc(c.joinCode)}" type="button">📋 Copy</button>
+              <button class="btn btn-soft btn-sm btn-rotate-cls-code" data-cid="${c.id}" type="button">🔄 Rotate</button>
+              ${state.classes.filter(x=>!x.archived).length > 1 ? `<button class="btn btn-soft btn-sm btn-archive-cls" data-cid="${c.id}" type="button">📦</button>` : ''}
             </div>
           </div>
         `).join('')}
@@ -1847,6 +1992,19 @@ tr:last-child td { border-bottom: none; }
           ${roster.map(s => `<div class="card" style="padding:13px;background:var(--school-cream-soft);"><div class="flex-row"><div class="avatar-circle">${s.avatar}</div><div><strong>${esc(s.name)}</strong><div class="muted" style="font-size:0.78rem;">${esc(s.email)}</div></div></div></div>`).join('') || '<p class="muted">Share join code <strong>' + esc(activeCls.joinCode) + '</strong> with students to enroll!</p>'}
         </div>
       </div>
+      ${state.classes.some(c => c.archived) ? `
+      <div class="card" style="background:var(--school-cream-soft);">
+        <h3 style="margin:0 0 10px;font-family:var(--font-display);">📦 Archived Classes (${state.classes.filter(c=>c.archived).length})</h3>
+        <div class="grid-3">
+          ${state.classes.filter(c=>c.archived).map(c => `
+            <div class="card" style="padding:12px;">
+              <strong>${GRADE_META[c.grade].emoji} ${esc(c.name)}</strong>
+              <div class="muted" style="font-size:0.78rem;margin:4px 0 8px;">Code: ${esc(c.joinCode)}</div>
+              <button class="btn btn-mint btn-sm btn-unarchive-cls" data-cid="${c.id}" type="button">♻️ Restore Class</button>
+            </div>
+          `).join('')}
+        </div>
+      </div>` : ''}
     `;
   }
 
@@ -1862,6 +2020,16 @@ tr:last-child td { border-bottom: none; }
       body = `
         <div class="flex-between mb-12"><span class="muted" style="font-size:0.85rem;">Lessons published here appear immediately in Students' Fun Lessons.</span><button class="btn btn-purple btn-sm" id="btnAddLesson" type="button">➕ Add Lesson</button></div>
         <div class="grid-2">${ls.map(l => `<div class="card"><span class="badge badge-purple mb-12">${esc(l.subject)} · ${esc(l.duration)}</span><h3 style="margin:0 0 6px;font-family:var(--font-display);">${esc(l.title)}</h3><div class="muted" style="font-size:0.85rem;margin-bottom:6px;">${esc(l.objective)}</div>${l.content ? `<div style="font-size:0.82rem;white-space:pre-line;background:var(--school-cream-soft);padding:8px 10px;border-radius:10px;">${esc(l.content)}</div>` : ''}</div>`).join('') || '<div class="card">No lessons for Grade ' + cls.grade + ' yet.</div>'}</div>`;
+    } else if (tab === 'weekly') {
+      const wp = (state.weeklyPlan || []).filter(w => Number(w.grade) === Number(cls.grade));
+      body = `
+        <div class="flex-between mb-12"><span class="muted" style="font-size:0.85rem;">Dated weekly teaching schedule for ${esc(cls.name)}.</span><button class="btn btn-primary btn-sm" id="btnAddWeekly" type="button">➕ Add Schedule Item</button></div>
+        <div class="grid-2">${wp.map(w => `<div class="card"><div class="flex-between mb-12"><span class="badge badge-yellow">${esc(w.day)} · ${esc(w.date)}</span><div class="flex-row"><span class="badge badge-blue">${esc(w.subject)}</span><button class="btn btn-soft btn-sm btn-del-wp" data-wid="${w.id}" type="button" title="Delete">🗑️</button></div></div><strong>${esc(w.topic)}</strong><div class="muted" style="font-size:0.8rem;margin-top:4px;">⏰ ${esc(w.time)}</div></div>`).join('') || '<div class="card">No weekly schedule items for Class ' + cls.grade + ' yet.</div>'}</div>`;
+    } else if (tab === 'resources') {
+      const rs = (state.resources || []).filter(r => Number(r.grade) === Number(cls.grade));
+      body = `
+        <div class="flex-between mb-12"><span class="muted" style="font-size:0.85rem;">Curated printable charts &amp; activity guides visible to students.</span><button class="btn btn-mint btn-sm" id="btnAddResource" type="button">➕ Add Resource</button></div>
+        <div class="grid-2">${rs.map(r => `<div class="card"><div class="flex-between mb-12"><span class="badge badge-mint">${esc(r.subject)} · ${esc(r.type)}</span><button class="btn btn-soft btn-sm btn-del-res" data-rid="${r.id}" type="button" title="Delete">🗑️</button></div><h3 style="margin:0 0 6px;font-family:var(--font-display);">${esc(r.title)}</h3><div class="muted" style="font-size:0.85rem;">${esc(r.summary)}</div></div>`).join('') || '<div class="card">No learning resources for Class ' + cls.grade + ' yet.</div>'}</div>`;
     } else {
       body = `<div class="table-wrap"><table><thead><tr><th>Code</th><th>Grade</th><th>Subject</th><th>NCERT Learning Outcome (2017)</th></tr></thead><tbody>${NCERT_OUTCOMES.map(o => `<tr><td><span class="badge badge-purple">${esc(o.code)}</span></td><td>Class ${o.grade}</td><td>${esc(o.subject)}</td><td>${esc(o.text)}</td></tr>`).join('')}</tbody></table></div>`;
     }
@@ -1870,7 +2038,9 @@ tr:last-child td { border-bottom: none; }
       <div class="tabs">
         <button class="tab-btn ${tab==='chapters'?'active':''}" data-stab="chapters" type="button">📖 Topics</button>
         <button class="tab-btn ${tab==='lessons'?'active':''}" data-stab="lessons" type="button">🧑‍🏫 Lessons</button>
-        <button class="tab-btn ${tab==='outcomes'?'active':''}" data-stab="outcomes" type="button">🎯 13 NCERT Outcomes</button>
+        <button class="tab-btn ${tab==='weekly'?'active':''}" data-stab="weekly" type="button">📅 Weekly Plan</button>
+        <button class="tab-btn ${tab==='resources'?'active':''}" data-stab="resources" type="button">📎 Resources</button>
+        <button class="tab-btn ${tab==='outcomes'?'active':''}" data-stab="outcomes" type="button">🎯 NCERT Outcomes</button>
       </div>
       ${body}
     `;
@@ -1906,8 +2076,8 @@ tr:last-child td { border-bottom: none; }
         <div class="card mb-12">
           <div class="flex-row mb-12">${SAMPLE_NOTES.map(sn => `<button class="btn btn-soft btn-sm btn-load-sample" data-sid="${sn.id}" type="button">${esc(sn.label)}</button>`).join('')}</div>
           <div class="field mb-12">
-            <label>Upload Notes File (TXT, MD, CSV — up to 5 MB)</label>
-            <input type="file" class="input" id="notesFileInput" accept=".txt,.md,.csv,.json">
+            <label>Upload Notes File (PDF, DOCX, TXT, MD, CSV — up to 5 MB)</label>
+            <input type="file" class="input" id="notesFileInput" accept=".pdf,.docx,.txt,.md,.csv,.json">
           </div>
           <div class="field mb-12"><label>Editable Notes Review Pane</label><textarea class="textarea" id="notesReviewArea" style="min-height:130px;">${esc(state.ui.notesText)}</textarea></div>
           <button class="btn btn-purple mobile-full" id="btnGenerateQA" type="button">✨ Generate Editable Q&amp;A</button>
@@ -1977,8 +2147,14 @@ tr:last-child td { border-bottom: none; }
           return `
             <div class="card">
               <div class="flex-between mb-12">
-                <span class="badge badge-blue">${esc(a.subject)}</span>
-                <span class="badge ${st.finished.length === st.total && st.total > 0 ? 'badge-mint' : 'badge-yellow'}">✅ ${st.finished.length}/${st.total} Finished</span>
+                <div class="flex-row">
+                  <span class="badge badge-blue">${esc(a.subject)}</span>
+                  <span class="badge ${st.finished.length === st.total && st.total > 0 ? 'badge-mint' : 'badge-yellow'}">✅ ${st.finished.length}/${st.total} Finished</span>
+                </div>
+                <div class="flex-row">
+                  <button class="btn btn-soft btn-sm btn-edit-hw" data-aid="${a.id}" type="button" style="min-height:34px;padding:4px 9px;">✏️</button>
+                  <button class="btn btn-soft btn-sm btn-del-hw" data-aid="${a.id}" type="button" style="min-height:34px;padding:4px 9px;">🗑️</button>
+                </div>
               </div>
               <h3 style="margin:0 0 6px;font-family:var(--font-display);">${esc(a.title)}</h3>
               <p class="muted" style="font-size:0.86rem;margin:0 0 10px;">${esc(a.instructions)}</p>
@@ -2120,32 +2296,43 @@ tr:last-child td { border-bottom: none; }
   function renderStudentLessons() {
     const sCls = state.classes.find(c => c.id === session.classId) || state.classes[0];
     const ls = state.lessons.filter(l => Number(l.grade) === Number(sCls.grade));
+    const rs = (state.resources || []).filter(r => Number(r.grade) === Number(sCls.grade));
     return `
       <div class="section-header"><h1 class="section-title">📖 Fun Lessons — ${esc(sCls.name)}</h1></div>
       <div class="grid-3">${ls.map((l,i) => `<div class="class-card grade-${(i%5)+1}"><span class="badge" style="background:rgba(255,255,255,0.88);width:fit-content;">${esc(l.subject)} · ${esc(l.duration)}</span><h3 style="margin:4px 0;font-family:var(--font-display);">${esc(l.title)}</h3><div class="muted" style="font-size:0.84rem;">${esc(l.objective)}</div>${l.content ? `<div style="margin-top:8px;font-size:0.82rem;white-space:pre-line;background:rgba(255,255,255,0.7);padding:8px;border-radius:10px;">${esc(l.content)}</div>` : ''}</div>`).join('') || '<div class="card">No lessons yet!</div>'}</div>
+      ${rs.length ? `<div class="card mt-18"><h3 style="margin:0 0 10px;font-family:var(--font-display);">📎 Learning Resources &amp; Activity Guides</h3><div class="grid-2">${rs.map(r => `<div style="padding:11px;border-radius:14px;background:var(--school-mint-soft);"><span class="badge badge-blue" style="margin-bottom:6px;">${esc(r.subject)} · ${esc(r.type)}</span><div><strong>${esc(r.title)}</strong></div><div class="muted" style="font-size:0.83rem;margin-top:4px;">${esc(r.summary)}</div></div>`).join('')}</div></div>` : ''}
     `;
   }
 
   function renderStudentHomework() {
     const vis = state.assignments.filter(a => isAssignmentVisibleToStudent(a, session));
+    const progMap = state.hwProgress || {};
     return `
       <div class="section-header"><h1 class="section-title">📝 My Homework</h1></div>
       <div class="grid-2">${vis.map(a => {
         const atts = getStudentAttempts(a.id, session.id);
+        const attCount = getStudentAttemptCount(a.id, session.id);
         const latest = atts[0];
+        const prog = progMap[`${a.id}::${session.id}`];
+        const isInProgress = !latest && prog && prog.status === 'in_progress';
         const canTry = canStudentRetry(a, session.id);
+        const statusPill = latest
+          ? `<span class="badge ${latest.status==='Graded'?'badge-mint':'badge-yellow'}">${latest.status==='Graded'?'🏅 Graded':'✅ Submitted'} · ${latest.finalScore}/${latest.maxScore}</span>`
+          : isInProgress
+            ? `<span class="badge badge-yellow">⏳ In Progress (${prog.answeredCount || 0}/${prog.totalQuestions || getQuestionsForAssignment(a).length})</span>`
+            : '<span class="badge badge-coral">New</span>';
         return `
           <div class="card">
             <div class="flex-between mb-12">
               <span class="badge badge-blue">${esc(a.subject)}</span>
-              ${latest ? `<span class="badge ${latest.status==='Graded'?'badge-mint':'badge-yellow'}">${latest.status==='Graded'?'🏅 Graded':'✅ Submitted'} · ${latest.finalScore}/${latest.maxScore}</span>` : '<span class="badge badge-coral">New</span>'}
+              ${statusPill}
             </div>
             <h3 style="margin:0 0 6px;font-family:var(--font-display);">${esc(a.title)}</h3>
             <p class="muted" style="font-size:0.86rem;margin:0 0 8px;">${esc(a.instructions)}</p>
-            <div class="muted" style="font-size:0.8rem;margin-bottom:10px;">📅 Due: ${esc(a.dueDate)} · Attempts: ${atts.length}/${a.retryPolicy==='unlimited'?'∞':getMaxAttempts(a.retryPolicy)}</div>
+            <div class="muted" style="font-size:0.8rem;margin-bottom:10px;">📅 Due: ${esc(a.dueDate)} · Attempts: ${attCount}/${a.retryPolicy==='unlimited'?'∞':getMaxAttempts(a.retryPolicy)}</div>
             ${latest && latest.teacherNote ? `<div style="background:var(--school-mint-soft);padding:8px 10px;border-radius:11px;font-size:0.83rem;margin-bottom:10px;">💬 <strong>Teacher:</strong> ${esc(latest.teacherNote)}</div>` : ''}
             <div class="flex-row">
-              ${canTry ? `<button class="btn btn-primary btn-sm btn-start-hw" data-aid="${a.id}" type="button">${atts.length ? '🔁 Retry Homework' : '🚀 Start Homework'}</button>` : '<span class="badge badge-mint">All Attempts Used ✓</span>'}
+              ${canTry ? `<button class="btn btn-primary btn-sm btn-start-hw" data-aid="${a.id}" type="button">${attCount ? '🔁 Retry Homework' : isInProgress ? '▶️ Resume Homework' : '🚀 Start Homework'}</button>` : '<span class="badge badge-mint">All Attempts Used ✓</span>'}
               ${latest ? `<button class="btn btn-soft btn-sm btn-view-hw-res" data-aid="${a.id}" type="button">🔍 Review Answers</button>` : ''}
             </div>
           </div>`;
@@ -2157,6 +2344,7 @@ tr:last-child td { border-bottom: none; }
     const sCls = state.classes.find(c => c.id === session.classId) || state.classes[0];
     let qs = state.questions.filter(q => Number(q.grade) === Number(sCls.grade) && q.options && q.options.length);
     if (!qs.length) qs = state.questions.filter(q => q.options && q.options.length);
+    if (!qs.length) return `<div class="section-header"><h1 class="section-title">🎮 Fun Practice</h1></div><div class="card">No multiple-choice practice questions are available yet. Ask your teacher to add some! 🦉</div>`;
     const q = qs[state.ui.practiceIdx % qs.length];
     return `
       <div class="section-header"><h1 class="section-title">🎮 Fun Practice (Unscored)</h1></div>
@@ -2318,7 +2506,126 @@ tr:last-child td { border-bottom: none; }
     };
 
     c.querySelectorAll('[data-stab]').forEach(b => { b.onclick = () => { state.ui.syllabusTab = b.dataset.stab; saveData(); renderApp(); }; });
-    c.querySelectorAll('.btn-cycle-ch').forEach(b => { b.onclick = () => { const ch = state.chapters.find(x=>x.id===b.dataset.chid); if (!ch) return; const o=['Not Started','In Progress','Completed']; ch.status=o[(o.indexOf(ch.status)+1)%3]; saveData(); renderApp(); }; });
+    c.querySelectorAll('.btn-cycle-ch').forEach(b => { b.onclick = () => { const ch = state.chapters.find(x=>x.id===b.dataset.chid); if (!ch) return; const o=['Not Started','In Progress','Completed']; ch.status=o[(o.indexOf(ch.status)+1)%3]; saveData(); pushChapterToCloud(ch); renderApp(); toast(`${ch.title} → ${ch.status}`); }; });
+    const btnAddW = document.getElementById('btnAddWeekly');
+    if (btnAddW) btnAddW.onclick = () => {
+      const cls = getActiveClass();
+      openModal('📅 Add Weekly Plan Item', `<div class="form-grid"><div class="field"><label>Date</label><input type="date" class="input" id="wpDate" value="2026-12-18"></div><div class="field"><label>Subject</label><select class="select" id="wpSubj"><option>Math</option><option>EVS</option><option>English</option><option>Hindi</option></select></div><div class="field full"><label>Topic</label><input class="input" id="wpTopic" placeholder="e.g., Hands-on Fractions Activity"></div><div class="field"><label>Time</label><input class="input" id="wpTime" value="10:00 AM"></div></div><div class="mt-18"><button class="btn btn-primary mobile-full" id="mSaveWp" type="button">💾 Save Plan</button></div>`, 500);
+      document.getElementById('mSaveWp').onclick = () => {
+        const topic = document.getElementById('wpTopic').value.trim(); if (!topic) return;
+        const dt = document.getElementById('wpDate').value || '2026-12-18';
+        const day = new Date(dt + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'long' });
+        if (!state.weeklyPlan) state.weeklyPlan = [];
+        const wpObj = { id: uid('wp'), date: dt, day, grade: cls.grade, subject: document.getElementById('wpSubj').value, topic, time: document.getElementById('wpTime').value.trim() || '10:00 AM' };
+        state.weeklyPlan.unshift(wpObj);
+        saveData(); pushWeeklyPlanToCloud(wpObj); closeModal(); renderApp(); toast('Added to weekly plan!');
+      };
+    };
+    const btnAddRes = document.getElementById('btnAddResource');
+    if (btnAddRes) btnAddRes.onclick = () => {
+      const cls = getActiveClass();
+      openModal('📎 Add Learning Resource', `<div class="form-grid"><div class="field full"><label>Title</label><input class="input" id="resT" placeholder="e.g., Multiplication Chart"></div><div class="field"><label>Subject</label><select class="select" id="resS"><option>Math</option><option>EVS</option><option>English</option><option>Hindi</option></select></div><div class="field"><label>Type</label><input class="input" id="resType" value="Activity Guide"></div><div class="field full"><label>Summary</label><textarea class="textarea" id="resSum" placeholder="Short description for students..."></textarea></div></div><div class="mt-18"><button class="btn btn-mint mobile-full" id="mSaveRes" type="button">💾 Save Resource</button></div>`, 500);
+      document.getElementById('mSaveRes').onclick = () => {
+        const title = document.getElementById('resT').value.trim(); if (!title) return;
+        if (!state.resources) state.resources = [];
+        const resObj = { id: uid('res'), grade: cls.grade, subject: document.getElementById('resS').value, type: document.getElementById('resType').value.trim() || 'Guide', title, summary: document.getElementById('resSum').value.trim() };
+        state.resources.unshift(resObj);
+        saveData(); pushResourceToCloud(resObj); closeModal(); renderApp(); toast('Resource added for students!');
+      };
+    };
+    const btnSaveSch = document.getElementById('btnSaveSchoolName');
+    if (btnSaveSch) btnSaveSch.onclick = () => {
+      const nm = (document.getElementById('schoolNameInp').value || '').trim();
+      if (nm.length < 3) return toast('Enter a valid school name', 'warn');
+      state.schoolName = nm; saveData(); pushSchoolName(nm); renderApp(); toast('School renamed to ' + nm);
+    };
+    const rSearch = document.getElementById('rosterSearchInp');
+    if (rSearch) rSearch.oninput = () => { state.ui.rosterSearch = rSearch.value; renderApp(); const el = document.getElementById('rosterSearchInp'); if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } };
+    const rRole = document.getElementById('rosterRoleSel');
+    if (rRole) rRole.onchange = () => { state.ui.rosterRole = rRole.value; renderApp(); };
+    c.querySelectorAll('.sel-reassign-stu').forEach(sel => {
+      sel.onchange = () => {
+        const u = state.authAccounts.find(x => x.id === sel.dataset.uid);
+        if (!u) return;
+        u.classId = sel.value; saveData(); updateStudentClassInCloud(u.id, sel.value); toast(`Moved ${u.name} to new class!`);
+      };
+    });
+    c.querySelectorAll('.btn-del-wp').forEach(b => {
+      b.onclick = () => {
+        state.weeklyPlan = (state.weeklyPlan || []).filter(x => x.id !== b.dataset.wid);
+        saveData(); deleteWeeklyPlanFromCloud(b.dataset.wid); renderApp(); toast('Removed schedule item');
+      };
+    });
+    c.querySelectorAll('.btn-del-res').forEach(b => {
+      b.onclick = () => {
+        state.resources = (state.resources || []).filter(x => x.id !== b.dataset.rid);
+        saveData(); deleteResourceFromCloud(b.dataset.rid); renderApp(); toast('Removed learning resource');
+      };
+    });
+    c.querySelectorAll('.sel-assign-cls-teacher').forEach(sel => {
+      sel.onchange = () => {
+        const cls = state.classes.find(x => x.id === sel.dataset.cid);
+        if (!cls) return;
+        cls.teacherId = sel.value || null;
+        saveData(); pushClassCode(cls);
+        const t = state.authAccounts.find(a => a.id === cls.teacherId);
+        toast(t ? `Assigned ${t.name} to ${cls.name}` : `Cleared lead teacher for ${cls.name}`);
+      };
+    });
+    c.querySelectorAll('.btn-archive-cls').forEach(b => {
+      b.onclick = () => {
+        const cls = state.classes.find(x => x.id === b.dataset.cid);
+        if (!cls) return;
+        cls.archived = true; pushClassCode(cls);
+        const next = state.classes.find(x => !x.archived);
+        if (next) state.activeClassId = next.id;
+        saveData(); renderApp(); toast('Archived ' + cls.name);
+      };
+    });
+    c.querySelectorAll('.btn-unarchive-cls').forEach(b => {
+      b.onclick = () => {
+        const cls = state.classes.find(x => x.id === b.dataset.cid);
+        if (!cls) return;
+        cls.archived = false; pushClassCode(cls);
+        saveData(); renderApp(); toast('Restored ' + cls.name);
+      };
+    });
+    c.querySelectorAll('.btn-edit-hw').forEach(b => {
+      b.onclick = () => {
+        const a = state.assignments.find(x => x.id === b.dataset.aid); if (!a) return;
+        openModal('✏️ Edit Homework', `
+          <div class="form-grid">
+            <div class="field full"><label>Title</label><input class="input" id="ehTitle" value="${esc(a.title)}"></div>
+            <div class="field"><label>Due Date</label><input type="date" class="input" id="ehDue" value="${esc(a.dueDate)}"></div>
+            <div class="field"><label>Retry Policy</label><select class="select" id="ehRetry"><option value="1" ${String(a.retryPolicy)==='1'?'selected':''}>1 Attempt</option><option value="2" ${String(a.retryPolicy)==='2'?'selected':''}>2 Attempts</option><option value="unlimited" ${a.retryPolicy==='unlimited'?'selected':''}>Unlimited</option></select></div>
+            <div class="field full"><label>Instructions</label><input class="input" id="ehInst" value="${esc(a.instructions)}"></div>
+          </div>
+          <div class="mt-18"><button class="btn btn-mint mobile-full" id="mSaveEditHw" type="button">💾 Save Changes</button></div>
+        `, 520);
+        document.getElementById('mSaveEditHw').onclick = () => {
+          a.title = document.getElementById('ehTitle').value.trim() || a.title;
+          a.dueDate = document.getElementById('ehDue').value || a.dueDate;
+          a.retryPolicy = document.getElementById('ehRetry').value;
+          a.instructions = document.getElementById('ehInst').value.trim();
+          saveData(); pushAssignmentToCloud(a); closeModal(); renderApp(); toast('Homework updated!');
+        };
+      };
+    });
+    c.querySelectorAll('.btn-del-hw').forEach(b => {
+      b.onclick = () => {
+        const a = state.assignments.find(x => x.id === b.dataset.aid); if (!a) return;
+        openModal('🗑️ Delete Homework?', `<p class="muted">Remove <strong>${esc(a.title)}</strong> from this class?</p><div class="flex-row mt-18"><button class="btn btn-coral" id="mConfirmDelHw" type="button">🗑️ Delete</button><button class="btn btn-soft" id="mCancelDelHw" type="button">Cancel</button></div>`, 420);
+        document.getElementById('mCancelDelHw').onclick = closeModal;
+        document.getElementById('mConfirmDelHw').onclick = () => {
+          state.assignments = state.assignments.filter(x => x.id !== a.id);
+          state.submissions = state.submissions.filter(s => s.assignmentId !== a.id);
+          if (state.hwProgress) {
+            Object.keys(state.hwProgress).forEach(k => { if (k.startsWith(a.id + '::')) delete state.hwProgress[k]; });
+          }
+          saveData(); deleteAssignmentFromCloud(a.id); closeModal(); renderApp(); toast('Homework deleted');
+        };
+      };
+    });
     const btnAddLesson = document.getElementById('btnAddLesson');
     if (btnAddLesson) btnAddLesson.onclick = () => {
       const cls = getActiveClass();
@@ -2377,14 +2684,54 @@ tr:last-child td { border-bottom: none; }
     c.querySelectorAll('.btn-edit-q').forEach(b => { b.onclick = () => { const q = state.questions.find(x => x.id === b.dataset.qid); if (q) openQuestionModal(q); }; });
     c.querySelectorAll('.btn-del-q').forEach(b => { b.onclick = () => { state.questions = state.questions.filter(x => x.id !== b.dataset.qid); saveData(); deleteQuestionFromCloud(b.dataset.qid); renderApp(); toast('Question deleted'); }; });
 
+    function loadExtScript(src) {
+      return new Promise((resolve, reject) => {
+        if (document.querySelector(`script[src="${src}"]`)) return resolve();
+        const s = document.createElement('script');
+        s.src = src; s.onload = resolve; s.onerror = () => reject(new Error('Could not load parser library'));
+        document.head.appendChild(s);
+      });
+    }
+
     const notesFileInp = document.getElementById('notesFileInput');
-    if (notesFileInp) notesFileInp.onchange = (e) => {
+    if (notesFileInp) notesFileInp.onchange = async (e) => {
       const f = e.target.files && e.target.files[0];
       if (!f) return;
       if (f.size > 5 * 1024 * 1024) return toast('File too large (max 5 MB)', 'warn');
-      const reader = new FileReader();
-      reader.onload = () => { state.ui.notesText = String(reader.result || '').slice(0, 15000); saveData(); renderApp(); toast('Loaded notes from ' + f.name); };
-      reader.readAsText(f);
+      const ext = (f.name.split('.').pop() || '').toLowerCase();
+      try {
+        if (ext === 'pdf') {
+          toast('Reading PDF notes...');
+          await loadExtScript('https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js');
+          if (!window.pdfjsLib) throw new Error('PDF reader unavailable offline');
+          window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+          const buf = await f.arrayBuffer();
+          const pdf = await window.pdfjsLib.getDocument({ data: buf }).promise;
+          let fullText = '';
+          const maxPages = Math.min(pdf.numPages, 15);
+          for (let p = 1; p <= maxPages; p++) {
+            const page = await pdf.getPage(p);
+            const tc = await page.getTextContent();
+            fullText += tc.items.map(it => it.str).join(' ') + '\n';
+          }
+          state.ui.notesText = fullText.trim().slice(0, 15000);
+          saveData(); renderApp(); toast('Extracted notes from PDF: ' + f.name);
+        } else if (ext === 'docx') {
+          toast('Reading Word document...');
+          await loadExtScript('https://cdn.jsdelivr.net/npm/mammoth@1.8.0/mammoth.browser.min.js');
+          if (!window.mammoth) throw new Error('DOCX reader unavailable offline');
+          const buf = await f.arrayBuffer();
+          const res = await window.mammoth.extractRawText({ arrayBuffer: buf });
+          state.ui.notesText = String(res.value || '').trim().slice(0, 15000);
+          saveData(); renderApp(); toast('Extracted notes from DOCX: ' + f.name);
+        } else {
+          const reader = new FileReader();
+          reader.onload = () => { state.ui.notesText = String(reader.result || '').slice(0, 15000); saveData(); renderApp(); toast('Loaded notes from ' + f.name); };
+          reader.readAsText(f);
+        }
+      } catch (err) {
+        toast('Could not parse ' + f.name + ' (needs internet for PDF/DOCX, or paste text directly).', 'warn');
+      }
     };
     c.querySelectorAll('.btn-load-sample').forEach(b => { b.onclick = () => { const sn = SAMPLE_NOTES.find(x=>x.id===b.dataset.sid); if(sn){ state.ui.notesText=sn.text; saveData(); renderApp(); } }; });
     const btnGen = document.getElementById('btnGenerateQA');
@@ -2478,22 +2825,34 @@ tr:last-child td { border-bottom: none; }
         const a = state.assignments.find(x=>x.id===b.dataset.aid); if(!a) return;
         const qs = getQuestionsForAssignment(a);
         if (!qs.length) return toast('No questions found in this homework.', 'warn');
-        pushHomeworkProgress(a.id, 'in_progress', { answeredCount: 0, totalQuestions: qs.length });
-        openModal('📝 ' + a.title, qs.map((q,i)=>`<div style="margin-bottom:12px;"><strong>Q${i+1}. ${esc(q.prompt)}</strong>${q.options && q.options.length ? q.options.map(o=>`<label style="display:block;margin-top:4px;"><input type="radio" class="hw-ans-input" name="hw_${q.id}" value="${esc(o)}"> ${esc(o)}</label>`).join('') : `<input class="input hw-txt hw-ans-input" data-qid="${q.id}" style="margin-top:6px;">`}</div>`).join('') + `<button class="btn btn-mint mobile-full" id="mSubHw" type="button">🚀 Submit Homework</button>`, 620);
+        const prevProg = (state.hwProgress || {})[`${a.id}::${session.id}`];
+        const draftAns = (prevProg && prevProg.status === 'in_progress' && prevProg.answers) ? prevProg.answers : {};
+        const initDone = qs.filter(q => String(draftAns[q.id] || '').trim()).length;
+        pushHomeworkProgress(a.id, 'in_progress', { answeredCount: initDone, totalQuestions: qs.length, answers: draftAns });
+        openModal('📝 ' + a.title, qs.map((q,i)=>{
+          const savedVal = String(draftAns[q.id] || '');
+          return `<div style="margin-bottom:12px;"><strong>Q${i+1}. ${esc(q.prompt)}</strong>${q.options && q.options.length ? q.options.map(o=>`<label style="display:block;margin-top:4px;"><input type="radio" class="hw-ans-input" name="hw_${q.id}" value="${esc(o)}" ${savedVal===String(o)?'checked':''}> ${esc(o)}</label>`).join('') : `<input class="input hw-txt hw-ans-input" data-qid="${q.id}" value="${esc(savedVal)}" style="margin-top:6px;">`}</div>`;
+        }).join('') + `<button class="btn btn-mint mobile-full" id="mSubHw" type="button">🚀 Submit Homework</button>`, 620);
         const updateLiveCount = () => {
           let done = 0;
+          const curAns = {};
           qs.forEach(q => {
             const v = q.options && q.options.length ? (document.querySelector(`input[name="hw_${q.id}"]:checked`)||{}).value||'' : (document.querySelector(`.hw-txt[data-qid="${q.id}"]`)||{}).value||'';
-            if (v.trim()) done++;
+            if (v.trim()) { done++; curAns[q.id] = v; }
           });
-          pushHomeworkProgress(a.id, 'in_progress', { answeredCount: done, totalQuestions: qs.length });
+          pushHomeworkProgress(a.id, 'in_progress', { answeredCount: done, totalQuestions: qs.length, answers: curAns });
         };
-        document.querySelectorAll('.hw-ans-input').forEach(el => { el.addEventListener('change', updateLiveCount); });
+        document.querySelectorAll('.hw-ans-input').forEach(el => {
+          el.addEventListener('change', updateLiveCount);
+          if (el.classList.contains('hw-txt')) el.addEventListener('blur', updateLiveCount);
+        });
         document.getElementById('mSubHw').onclick = () => {
           let sc=0, mx=0; const ans={};
           qs.forEach(q => { mx += Number(q.marks)||1; const v = q.options && q.options.length ? (document.querySelector(`input[name="hw_${q.id}"]:checked`)||{}).value||'' : (document.querySelector(`.hw-txt[data-qid="${q.id}"]`)||{}).value||''; ans[q.id]=v; if(v.trim().toLowerCase()===String(q.answer).trim().toLowerCase()) sc+=Number(q.marks)||1; });
-          const attempt = getStudentAttempts(a.id, session.id).length + 1;
-          state.submissions.unshift({ id: uid('sub'), assignmentId: a.id, studentId: session.id, studentName: session.name, attempt, submittedAt: 'Just now', answers: ans, autoScore: sc, maxScore: mx, finalScore: sc, status: 'Needs Review', teacherNote: '', overrides: [] });
+          const attempt = getStudentAttemptCount(a.id, session.id) + 1;
+          const newSub = { id: uid('sub'), assignmentId: a.id, studentId: session.id, studentName: session.name, attempt, submittedAt: 'Just now', answers: ans, autoScore: sc, maxScore: mx, finalScore: sc, status: 'Needs Review', teacherNote: '', overrides: [] };
+          const exIdx = state.submissions.findIndex(s => s.assignmentId === a.id && s.studentId === session.id);
+          if (exIdx >= 0) state.submissions[exIdx] = newSub; else state.submissions.unshift(newSub);
           pushHomeworkProgress(a.id, 'completed', { attempt, answeredCount: qs.length, totalQuestions: qs.length, autoScore: sc, finalScore: sc, maxScore: mx, answers: ans });
           addStudentStars(session.id, 25, '📚 Homework Hero');
           saveData(); closeModal(); renderApp(); toast(`Homework submitted! Score: ${sc}/${mx} · +25 Stars!`);
@@ -2551,6 +2910,25 @@ tr:last-child td { border-bottom: none; }
       } catch (e) {}
     }
     if (isCloudConnected()) {
+      try {
+        supabaseClient.auth.onAuthStateChange((event) => {
+          if (event === 'PASSWORD_RECOVERY') {
+            openModal('🔑 Set Your New Password', `
+              <div class="field mb-12"><label>New Password (min 6 characters)</label><input type="password" class="input" id="newRecPw" minlength="6" placeholder="Enter new password"></div>
+              <button class="btn btn-mint mobile-full" id="mSaveNewPw" type="button">💾 Update Password</button>
+            `, 440);
+            document.getElementById('mSaveNewPw').onclick = async () => {
+              const np = document.getElementById('newRecPw').value;
+              if (!np || np.length < 6) return toast('Password must be at least 6 characters', 'warn');
+              const { error } = await supabaseClient.auth.updateUser({ password: np });
+              if (error) return toast('Error: ' + error.message, 'warn');
+              closeModal(); toast('Password updated! You can now sign in.');
+            };
+          } else if (event === 'SIGNED_OUT' && session && session.provider === 'supabase') {
+            stopRealtimeSync(); saveSession(null); renderAuthScreen();
+          }
+        });
+      } catch (e) {}
       await pullCloudData(true);
     }
     if (session) {

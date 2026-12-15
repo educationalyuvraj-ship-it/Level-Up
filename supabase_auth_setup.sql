@@ -307,6 +307,12 @@ declare
   valid_teacher_code text;
   matched_class_id text;
 begin
+  -- Allow manual Admin account creation via Supabase Dashboard (empty metadata)
+  -- so the Principal can be promoted via SQL without the trigger blocking auth.users insert.
+  if req_role = '' then
+    return new;
+  end if;
+
   if req_role = 'admin' then
     raise exception 'Admin accounts cannot be created via public sign-up.';
   end if;
@@ -360,3 +366,137 @@ end $$;
 --   values ('<USER_UUID>', 'principal@school.edu', 'Principal Sharma', 'admin', '👩‍💼')
 --   on conflict (id) do update set role = 'admin';
 -- ============================================================================
+
+-- ============================================================================
+-- SECOND-PASS POLISH: Cross-Device Stars/Badges, Chapters Sync & School Name RPC
+-- ============================================================================
+
+-- Add persistent stars & badges to profiles
+alter table public.profiles add column if not exists stars int not null default 20;
+alter table public.profiles add column if not exists badges jsonb not null default '["🌱 New Explorer"]'::jsonb;
+
+-- Safe RPC for students to earn stars/badges without modifying role or class_id
+create or replace function public.award_student_stars(p_delta int, p_badge text default null)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare
+  cur_stars int;
+  cur_badges jsonb;
+begin
+  if auth.uid() is null then
+    return jsonb_build_object('ok', false);
+  end if;
+  select coalesce(stars, 20), coalesce(badges, '["🌱 New Explorer"]'::jsonb)
+  into cur_stars, cur_badges
+  from public.profiles where id = auth.uid();
+
+  cur_stars := cur_stars + greatest(0, least(coalesce(p_delta, 0), 100));
+  if p_badge is not null and p_badge <> '' and not (cur_badges ? p_badge) then
+    cur_badges := cur_badges || to_jsonb(p_badge);
+  end if;
+
+  update public.profiles set stars = cur_stars, badges = cur_badges where id = auth.uid();
+  return jsonb_build_object('ok', true, 'stars', cur_stars, 'badges', cur_badges);
+end;
+$$;
+
+grant execute on function public.award_student_stars(int, text) to authenticated;
+
+-- Public school name RPC (keeps teacher_invite_code Admin-only!)
+create or replace function public.get_public_school_info()
+returns jsonb language sql security definer stable set search_path = public as $$
+  select jsonb_build_object('school_name', coalesce((select school_name from public.school_settings where id = 1), 'Sunrise Primary School'));
+$$;
+
+grant execute on function public.get_public_school_info() to anon, authenticated;
+
+-- Chapters progress table (synced across devices)
+create table if not exists public.chapters (
+  id text primary key,
+  grade int not null default 4,
+  subject text not null default 'Math',
+  title text not null,
+  status text not null default 'Not Started',
+  outcome text not null default 'NCERT',
+  updated_at timestamptz not null default now()
+);
+
+alter table public.chapters enable row level security;
+drop policy if exists "Authenticated read chapters" on public.chapters;
+create policy "Authenticated read chapters" on public.chapters for select to authenticated using (true);
+drop policy if exists "Teachers and admins manage chapters" on public.chapters;
+create policy "Teachers and admins manage chapters" on public.chapters for all
+  using (public.is_teacher_or_admin()) with check (public.is_teacher_or_admin());
+
+do $$
+begin
+  alter publication supabase_realtime add table public.chapters;
+exception when duplicate_object then null;
+end $$;
+
+-- ============================================================================
+-- THIRD-PASS POLISH: Cascade Delete on Submissions + Weekly Plan & Resources Sync
+-- ============================================================================
+
+-- Ensure deleting an assignment automatically removes orphaned submissions
+delete from public.assignment_submissions s
+where not exists (select 1 from public.assignments a where a.id = s.assignment_id);
+
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint where conname = 'assignment_submissions_assignment_id_fkey'
+  ) then
+    alter table public.assignment_submissions
+      add constraint assignment_submissions_assignment_id_fkey
+      foreign key (assignment_id) references public.assignments(id) on delete cascade;
+  end if;
+end $$;
+
+-- 13. Weekly Teaching Plan (Teacher -> Class Schedule)
+create table if not exists public.weekly_plan (
+  id text primary key,
+  grade int not null default 4,
+  date text not null default '2026-12-18',
+  day text not null default 'Friday',
+  subject text not null default 'Math',
+  topic text not null,
+  time text not null default '10:00 AM',
+  created_at timestamptz not null default now()
+);
+
+alter table public.weekly_plan enable row level security;
+drop policy if exists "Authenticated read weekly_plan" on public.weekly_plan;
+create policy "Authenticated read weekly_plan" on public.weekly_plan for select to authenticated using (true);
+drop policy if exists "Teachers and admins manage weekly_plan" on public.weekly_plan;
+create policy "Teachers and admins manage weekly_plan" on public.weekly_plan for all
+  using (public.is_teacher_or_admin()) with check (public.is_teacher_or_admin());
+
+-- 14. Learning Resources (Teacher -> Student Fun Lessons)
+create table if not exists public.resources (
+  id text primary key,
+  grade int not null default 4,
+  subject text not null default 'Math',
+  type text not null default 'Activity Guide',
+  title text not null,
+  summary text not null default '',
+  created_at timestamptz not null default now()
+);
+
+alter table public.resources enable row level security;
+drop policy if exists "Authenticated read resources" on public.resources;
+create policy "Authenticated read resources" on public.resources for select to authenticated using (true);
+drop policy if exists "Teachers and admins manage resources" on public.resources;
+create policy "Teachers and admins manage resources" on public.resources for all
+  using (public.is_teacher_or_admin()) with check (public.is_teacher_or_admin());
+
+do $$
+declare
+  tbl text;
+begin
+  foreach tbl in array array['weekly_plan', 'resources'] loop
+    begin
+      execute format('alter publication supabase_realtime add table public.%I', tbl);
+    exception when duplicate_object then null;
+    end;
+  end loop;
+end $$;
