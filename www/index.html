@@ -599,7 +599,10 @@ tr:last-child td { border-bottom: none; }
           retryPolicy: String(ra.retry_policy || '1'), targetMode: ra.target_mode || 'class',
           targetStudentIds: Array.isArray(ra.target_student_ids) ? ra.target_student_ids : [],
           questionIds: Array.isArray(ra.question_ids) ? ra.question_ids : [],
-          questionsSnapshot: Array.isArray(ra.questions_snapshot) ? ra.questions_snapshot : []
+          questionsSnapshot: Array.isArray(ra.questions_snapshot) ? ra.questions_snapshot : [],
+          attachmentName: ra.attachment_name || '',
+          attachmentType: ra.attachment_type || '',
+          attachmentData: ra.attachment_data || ''
         }));
         if (liveMode) state.assignments = mappedAsgs;
         else mappedAsgs.forEach(ma => { const idx = state.assignments.findIndex(a => a.id === ma.id); if (idx >= 0) state.assignments[idx] = ma; else state.assignments.unshift(ma); });
@@ -735,6 +738,27 @@ tr:last-child td { border-bottom: none; }
     return cloudWrite('Reassign Student Class', supabaseClient && supabaseClient.from('profiles').update({ class_id: newClassId }).eq('id', studentId));
   }
 
+  async function deleteProfileFromCloud(userId) {
+    return cloudWrite('Remove Account', supabaseClient && supabaseClient.from('profiles').delete().eq('id', userId));
+  }
+
+  function todayIso() {
+    const d = new Date();
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  }
+
+  function plusDaysIso(days) {
+    const d = new Date();
+    d.setDate(d.getDate() + Number(days || 0));
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  }
+
   async function pushQuestionToCloud(q) {
     return cloudWrite('Question Bank', supabaseClient && supabaseClient.from('questions').upsert({
       id: q.id, grade: Number(q.grade) || 4, subject: q.subject, type: q.type, difficulty: q.difficulty || 'Easy',
@@ -753,6 +777,7 @@ tr:last-child td { border-bottom: none; }
       due_date: a.dueDate, published: a.published !== false, retry_policy: String(a.retryPolicy || '1'),
       target_mode: a.targetMode || 'class', target_student_ids: a.targetStudentIds || [],
       question_ids: a.questionIds || [], questions_snapshot: a.questionsSnapshot || [],
+      attachment_name: a.attachmentName || '', attachment_type: a.attachmentType || '', attachment_data: a.attachmentData || '',
       created_by: isLiveCloudSession() ? session.id : null
     }));
   }
@@ -817,10 +842,18 @@ tr:last-child td { border-bottom: none; }
     }));
   }
 
+  async function deleteLessonFromCloud(lid) {
+    return cloudWrite('Delete Lesson', supabaseClient && supabaseClient.from('lessons').delete().eq('id', lid));
+  }
+
   async function pushNoticeToCloud(n) {
     return cloudWrite('School Notice', supabaseClient && supabaseClient.from('notices').upsert({
       id: n.id, title: n.title, date: n.date, from_name: n.from, body: n.body
     }));
+  }
+
+  async function deleteNoticeFromCloud(nid) {
+    return cloudWrite('Delete Notice', supabaseClient && supabaseClient.from('notices').delete().eq('id', nid));
   }
 
   async function pushWeeklyPlanToCloud(w) {
@@ -845,21 +878,26 @@ tr:last-child td { border-bottom: none; }
     return cloudWrite('Delete Resource', supabaseClient && supabaseClient.from('resources').delete().eq('id', rid));
   }
 
+  let realtimeDebounceTimer = null;
   function startRealtimeSync() {
     if (!supabaseClient || realtimeChannel) return;
     try {
       const tables = ['school_settings', 'classes', 'profiles', 'questions', 'assignments', 'assignment_submissions', 'admin_tasks', 'recommendations', 'attendance', 'lessons', 'notices', 'chapters', 'weekly_plan', 'resources'];
       let ch = supabaseClient.channel('levelup-realtime-all');
       tables.forEach(tbl => {
-        ch = ch.on('postgres_changes', { event: '*', schema: 'public', table: tbl }, async (payload) => {
+        ch = ch.on('postgres_changes', { event: '*', schema: 'public', table: tbl }, (payload) => {
           cloudSyncState.liveEvents += 1;
-          await pullCloudData(true);
-          if (session) renderApp();
           if (tbl === 'assignment_submissions' && payload && payload.new && session && session.role !== 'student') {
             const row = payload.new;
             const verb = row.status === 'completed' ? 'finished' : row.status === 'graded' ? 'was graded on' : 'started';
             toast(`🟢 Live: ${row.student_name || 'A student'} ${verb} homework!`);
           }
+          if (realtimeDebounceTimer) clearTimeout(realtimeDebounceTimer);
+          realtimeDebounceTimer = setTimeout(async () => {
+            realtimeDebounceTimer = null;
+            await pullCloudData(true);
+            if (session) renderApp();
+          }, 600);
         });
       });
       realtimeChannel = ch.subscribe();
@@ -867,6 +905,7 @@ tr:last-child td { border-bottom: none; }
   }
 
   function stopRealtimeSync() {
+    if (realtimeDebounceTimer) { clearTimeout(realtimeDebounceTimer); realtimeDebounceTimer = null; }
     if (supabaseClient && realtimeChannel) {
       try { supabaseClient.removeChannel(realtimeChannel); } catch (e) {}
     }
@@ -1014,7 +1053,7 @@ tr:last-child td { border-bottom: none; }
         qbankFilterSubject: 'All',
         qbankSearch: '',
         insightsStudentId: 'stu_kabir',
-        attendanceDate: '2026-12-14',
+        attendanceDate: todayIso(),
         adminTaskFilter: 'All',
         notesText: SAMPLE_NOTES[0].text,
         notesGrade: 4,
@@ -1115,7 +1154,15 @@ tr:last-child td { border-bottom: none; }
     document.getElementById('btnCloseModal').onclick = closeModal;
     document.getElementById('modalBackdrop').onclick = (e) => { if (e.target.id === 'modalBackdrop') closeModal(); };
   }
-  function closeModal() { document.getElementById('modalRoot').innerHTML = ''; }
+  let activeBlobUrls = [];
+  function revokeActiveBlobs() {
+    activeBlobUrls.forEach(u => { try { URL.revokeObjectURL(u); } catch (e) {} });
+    activeBlobUrls = [];
+  }
+  function closeModal() {
+    revokeActiveBlobs();
+    document.getElementById('modalRoot').innerHTML = '';
+  }
   function closeDrawer() { document.getElementById('sidebar').classList.remove('open'); document.getElementById('sidebarBackdrop').classList.remove('open'); }
   function openDrawer() { document.getElementById('sidebar').classList.add('open'); document.getElementById('sidebarBackdrop').classList.add('open'); }
 
@@ -1394,6 +1441,12 @@ tr:last-child td { border-bottom: none; }
               if (['admin', 'teacher', 'student'].includes(profRes.data.role)) role = profRes.data.role;
               if (profRes.data.full_name) fullName = profRes.data.full_name;
               if (profRes.data.class_id) classId = profRes.data.class_id;
+            } else if (!profRes.error && !profRes.data) {
+              try { await supabaseClient.auth.signOut(); } catch (e) {}
+              state.ui.authBusy = false;
+              state.ui.authError = 'Your school account has been removed or is not yet activated. Please contact your Principal.';
+              renderAuthScreen();
+              return;
             } else {
               const metaRole = data.user.user_metadata && data.user.user_metadata.role;
               if (['admin', 'teacher', 'student'].includes(metaRole)) role = metaRole;
@@ -1595,6 +1648,112 @@ tr:last-child td { border-bottom: none; }
     toast('Signed out securely');
   }
 
+  function getStudentAttendanceSummary(studentId) {
+    let present = 0, late = 0, absent = 0;
+    const recent = [];
+    const dates = Object.keys(state.attendance || {}).sort().reverse();
+    dates.forEach(dt => {
+      const st = state.attendance[dt] && state.attendance[dt][studentId];
+      if (!st) return;
+      if (st === 'Present') present++;
+      else if (st === 'Late') late++;
+      else if (st === 'Absent') absent++;
+      if (recent.length < 7) recent.push({ date: dt, status: st });
+    });
+    const total = present + late + absent;
+    const pct = total ? Math.round(((present + late) / total) * 100) : null;
+    return { present, late, absent, total, pct, recent };
+  }
+
+  function dataUrlToBlob(dataUrl) {
+    const parts = String(dataUrl || '').split(',');
+    const mimeMatch = parts[0] && parts[0].match(/:(.*?);/);
+    const mime = mimeMatch ? mimeMatch[1] : 'application/octet-stream';
+    const bstr = atob(parts[1] || '');
+    const u8 = new Uint8Array(bstr.length);
+    for (let i = 0; i < bstr.length; i++) u8[i] = bstr.charCodeAt(i);
+    return new Blob([u8], { type: mime });
+  }
+
+  function loadExtLib(src) {
+    return new Promise((resolve, reject) => {
+      if (document.querySelector(`script[src="${src}"]`)) return resolve();
+      const s = document.createElement('script');
+      s.src = src; s.onload = resolve; s.onerror = () => reject(new Error('Library unavailable offline'));
+      document.head.appendChild(s);
+    });
+  }
+
+  async function downloadAssignmentAttachment(asg, onBack, backLabel) {
+    if (!asg || !asg.attachmentData) return toast('No file attached to this homework.', 'warn');
+    const fname = asg.attachmentName || 'question-sheet.pdf';
+    const ext = (fname.split('.').pop() || '').toLowerCase();
+    let blobUrl = '';
+    let blob = null;
+    try {
+      blob = dataUrlToBlob(asg.attachmentData);
+      blobUrl = URL.createObjectURL(blob);
+      activeBlobUrls.push(blobUrl);
+    } catch (e) {
+      blobUrl = asg.attachmentData;
+    }
+
+    const isImg = ['png', 'jpg', 'jpeg', 'webp'].includes(ext);
+    const isPdf = ext === 'pdf';
+    const isDocx = ext === 'docx';
+
+    openModal('📎 ' + fname, `
+      <div class="flex-row mb-12">
+        ${typeof onBack === 'function' ? `<button class="btn btn-purple btn-sm" id="mSheetBackBtn" type="button">← ${esc(backLabel || 'Back to Homework')}</button>` : ''}
+        <a class="btn btn-primary btn-sm" id="mBlobDlLink" href="${blobUrl}" download="${esc(fname)}" target="_blank" rel="noopener">📥 Download / Open File</a>
+        ${isPdf ? `<button class="btn btn-soft btn-sm" id="mReadPdfText" type="button">📖 Read Text View</button>` : ''}
+      </div>
+      <div id="mSheetPreviewBox">
+        ${isImg ? `<img src="${asg.attachmentData}" alt="${esc(fname)}" style="max-width:100%;height:auto;border-radius:12px;border:1.5px solid var(--school-border);">` :
+          isPdf ? `<iframe src="${blobUrl}" title="${esc(fname)}" style="width:100%;height:52vh;border:1.5px solid var(--school-border);border-radius:12px;background:#fff;"></iframe><div class="muted" style="font-size:0.78rem;margin-top:6px;">On mobile, tap <strong>📖 Read Text View</strong> if the PDF preview appears blank.</div>` :
+          isDocx ? `<div class="muted" style="padding:12px;background:var(--school-cream-soft);border-radius:12px;">Loading Word document preview...</div>` :
+          `<div class="muted" style="padding:12px;background:var(--school-cream-soft);border-radius:12px;">Tap <strong>📥 Download / Open File</strong> above to view ${esc(fname)}.</div>`}
+      </div>
+    `, 660);
+
+    if (isDocx && blob) {
+      try {
+        await loadExtLib('https://cdn.jsdelivr.net/npm/mammoth@1.8.0/mammoth.browser.min.js');
+        const buf = await blob.arrayBuffer();
+        const res = await window.mammoth.extractRawText({ arrayBuffer: buf });
+        const box = document.getElementById('mSheetPreviewBox');
+        if (box) box.innerHTML = `<div style="max-height:52vh;overflow:auto;white-space:pre-line;padding:14px;background:var(--school-cream-soft);border-radius:12px;font-size:0.9rem;line-height:1.5;">${esc(res.value || 'No readable text found in document.')}</div>`;
+      } catch (err) {
+        const box = document.getElementById('mSheetPreviewBox');
+        if (box) box.innerHTML = `<div class="muted" style="padding:12px;background:var(--school-cream-soft);border-radius:12px;">Preview needs internet for DOCX. Tap <strong>📥 Download / Open File</strong> to open it on your device.</div>`;
+      }
+    }
+
+    const backBtn = document.getElementById('mSheetBackBtn');
+    if (backBtn && typeof onBack === 'function') backBtn.onclick = () => { revokeActiveBlobs(); onBack(); };
+    const readPdfBtn = document.getElementById('mReadPdfText');
+    if (readPdfBtn && blob) {
+      readPdfBtn.onclick = async () => {
+        const box = document.getElementById('mSheetPreviewBox');
+        if (box) box.innerHTML = `<div class="muted" style="padding:12px;">Extracting PDF text...</div>`;
+        try {
+          await loadExtLib('https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js');
+          window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+          const pdf = await window.pdfjsLib.getDocument({ data: await blob.arrayBuffer() }).promise;
+          let txt = '';
+          for (let p = 1; p <= Math.min(pdf.numPages, 15); p++) {
+            const page = await pdf.getPage(p);
+            const tc = await page.getTextContent();
+            txt += `--- Page ${p} ---\n` + tc.items.map(it => it.str).join(' ') + '\n\n';
+          }
+          if (box) box.innerHTML = `<div style="max-height:52vh;overflow:auto;white-space:pre-line;padding:14px;background:var(--school-cream-soft);border-radius:12px;font-size:0.9rem;line-height:1.5;">${esc(txt.trim() || 'No text layer found (scanned PDF). Tap Download / Open File above.')}</div>`;
+        } catch (err) {
+          if (box) box.innerHTML = `<div class="muted" style="padding:12px;">Could not extract PDF text offline. Tap <strong>📥 Download / Open File</strong> above.</div>`;
+        }
+      };
+    }
+  }
+
   // ==================== NAVIGATION & CHROME ====================
 
   const NAV_BY_ROLE = {
@@ -1619,6 +1778,7 @@ tr:last-child td { border-bottom: none; }
     admin: [
       { id: 'adm_overview', icon: '🏫', label: 'School Overview' },
       { id: 'adm_codes', icon: '🔑', label: 'Invite & Class Codes' },
+      { id: 'adm_attendance', icon: '📅', label: 'Student Attendance' },
       { id: 'adm_tasks', icon: '📋', label: 'Faculty Tasks', badge: () => state.adminTasks.filter(t => t.status !== 'Completed').length },
       { id: 'adm_rosters', icon: '👥', label: 'Accounts & Rosters' }
     ]
@@ -1698,6 +1858,7 @@ tr:last-child td { border-bottom: none; }
       case 'adm_overview': html = renderAdminOverview(); break;
       case 'adm_codes': html = renderAdminCodesAndSupabase(); break;
       case 'adm_tasks': html = renderAdminTasks(); break;
+      case 'adm_attendance': html = renderAdminAttendance(); break;
       case 'adm_rosters': html = renderAdminRosters(); break;
       default: html = renderTeacherDashboard();
     }
@@ -1721,6 +1882,7 @@ tr:last-child td { border-bottom: none; }
           <p class="hero-sub">Manage school invite codes, assign faculty tasks, publish school notices, and track real-time homework progress across every class.</p>
           <div class="flex-row mt-12">
             <button class="btn btn-purple mobile-full" data-goto="adm_codes" type="button">🔑 Invite &amp; Class Codes</button>
+            <button class="btn btn-soft mobile-full" data-goto="adm_attendance" type="button">📅 Student Attendance</button>
             <button class="btn btn-mint mobile-full" data-goto="adm_tasks" type="button">📋 Assign Faculty Task</button>
             <button class="btn btn-primary mobile-full" id="btnPostNotice" type="button">📢 Post School Notice</button>
           </div>
@@ -1761,7 +1923,7 @@ tr:last-child td { border-bottom: none; }
 
       <div class="card">
         <h2 class="section-title" style="font-size:1.15rem;margin-bottom:10px;">📢 Recent School Notices (${state.notices.length})</h2>
-        ${state.notices.map(n => `<div style="padding:10px 12px;border-radius:12px;background:var(--school-yellow-soft);margin-bottom:8px;"><strong>${esc(n.title)}</strong> <span class="muted" style="font-size:0.78rem;">· ${esc(n.date)} · ${esc(n.from)}</span><div style="font-size:0.85rem;margin-top:4px;">${esc(n.body)}</div></div>`).join('') || '<p class="muted">No notices posted yet.</p>'}
+        ${state.notices.map(n => `<div style="padding:10px 12px;border-radius:12px;background:var(--school-yellow-soft);margin-bottom:8px;"><div class="flex-between"><div><strong>${esc(n.title)}</strong> <span class="muted" style="font-size:0.78rem;">· ${esc(n.date)} · ${esc(n.from)}</span></div><button class="btn btn-soft btn-sm btn-del-notice" data-nid="${n.id}" type="button" style="min-height:30px;padding:3px 8px;" title="Delete notice">🗑️</button></div><div style="font-size:0.85rem;margin-top:4px;">${esc(n.body)}</div></div>`).join('') || '<p class="muted">No notices posted yet.</p>'}
       </div>
     `;
   }
@@ -1898,14 +2060,93 @@ tr:last-child td { border-bottom: none; }
       <div class="card">
         <div class="table-wrap">
           <table>
-            <thead><tr><th>User</th><th>Email</th><th>Role</th><th>Assigned Class</th></tr></thead>
+            <thead><tr><th>User</th><th>Email</th><th>Role</th><th>Assigned Class</th><th>Actions</th></tr></thead>
             <tbody>
               ${filtered.map(u => {
                 const classCell = u.role === 'student'
                   ? `<select class="select sel-reassign-stu" data-uid="${u.id}" style="min-height:36px;padding:4px 8px;font-size:0.84rem;">${activeClasses.map(c => `<option value="${c.id}" ${c.id===u.classId?'selected':''}>${esc(c.name)}</option>`).join('')}</select>`
                   : '—';
-                return `<tr><td><strong>${esc(u.avatar)} ${esc(u.name)}</strong></td><td>${esc(u.email)}</td><td><span class="badge ${u.role==='admin'?'badge-purple':u.role==='teacher'?'badge-yellow':'badge-mint'}">${esc(u.role.toUpperCase())}</span></td><td>${classCell}</td></tr>`;
-              }).join('') || '<tr><td colspan="4" class="muted">No matching accounts found.</td></tr>'}
+                const actionsCell = `<div class="flex-row">
+                  ${u.role === 'student' ? `<button class="btn btn-purple btn-sm btn-stu-full-report" data-sid="${u.id}" type="button" style="min-height:34px;padding:4px 9px;">📊 Report</button>` : ''}
+                  ${u.role !== 'admin' && u.id !== session.id ? `<button class="btn btn-soft btn-sm btn-remove-account" data-uid="${u.id}" type="button" style="min-height:34px;padding:4px 9px;" title="Remove from school roster">🗑️</button>` : ''}
+                </div>`;
+                return `<tr><td><strong>${esc(u.avatar)} ${esc(u.name)}</strong></td><td>${esc(u.email)}</td><td><span class="badge ${u.role==='admin'?'badge-purple':u.role==='teacher'?'badge-yellow':'badge-mint'}">${esc(u.role.toUpperCase())}</span></td><td>${classCell}</td><td>${actionsCell}</td></tr>`;
+              }).join('') || '<tr><td colspan="5" class="muted">No matching accounts found.</td></tr>'}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderAdminAttendance() {
+    const activeClasses = state.classes.filter(c => !c.archived);
+    const selClsId = state.ui.admAttClassId || 'all';
+    const dt = state.ui.attendanceDate || todayIso();
+    const dayMap = state.attendance[dt] || {};
+    const allStudents = state.authAccounts.filter(a => a.role === 'student' && (selClsId === 'all' || a.classId === selClsId));
+    let pToday = 0, lToday = 0, aToday = 0, pctSum = 0, pctCount = 0;
+    allStudents.forEach(s => {
+      const st = dayMap[s.id];
+      if (st === 'Present') pToday++;
+      else if (st === 'Late') lToday++;
+      else if (st === 'Absent') aToday++;
+      const sum = getStudentAttendanceSummary(s.id);
+      if (sum.pct !== null) { pctSum += sum.pct; pctCount++; }
+    });
+    const avgPct = pctCount ? Math.round(pctSum / pctCount) : null;
+    return `
+      <div class="section-header">
+        <div>
+          <h1 class="section-title">📅 School-Wide Student Attendance</h1>
+          <div class="muted" style="font-size:0.85rem;">View daily attendance status and overall attendance rates for every student.</div>
+        </div>
+        <div class="flex-row">
+          <select class="select" id="admAttClassFilter" style="min-width:170px;">
+            <option value="all" ${selClsId==='all'?'selected':''}>All Classes (${activeClasses.length})</option>
+            ${activeClasses.map(c => `<option value="${c.id}" ${selClsId===c.id?'selected':''}>${esc(c.name)}</option>`).join('')}
+          </select>
+          <input type="date" class="input" id="attDatePicker" value="${esc(dt)}" style="max-width:175px;">
+        </div>
+      </div>
+      <div class="grid-4">
+        <div class="kpi-card kpi-purple"><div class="kpi-label">Avg Attendance</div><div class="kpi-val">${avgPct !== null ? avgPct + '%' : '—'}</div></div>
+        <div class="kpi-card kpi-mint"><div class="kpi-label">Present (${esc(dt)})</div><div class="kpi-val">${pToday}</div></div>
+        <div class="kpi-card kpi-yellow"><div class="kpi-label">Late (${esc(dt)})</div><div class="kpi-val">${lToday}</div></div>
+        <div class="kpi-card kpi-coral"><div class="kpi-label">Absent (${esc(dt)})</div><div class="kpi-val">${aToday}</div></div>
+      </div>
+      <div class="card">
+        <h2 class="section-title" style="font-size:1.12rem;margin-bottom:12px;">👧👦 Per-Student Attendance Record (${allStudents.length})</h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Student</th>
+                <th>Class</th>
+                <th>Status (${esc(dt)})</th>
+                <th>Present</th>
+                <th>Late</th>
+                <th>Absent</th>
+                <th>Overall %</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${allStudents.map(s => {
+                const cls = state.classes.find(c => c.id === s.classId);
+                const todaySt = dayMap[s.id] || 'Not Marked';
+                const sum = getStudentAttendanceSummary(s.id);
+                const todayBadge = todaySt === 'Present' ? 'badge-mint' : todaySt === 'Late' ? 'badge-yellow' : todaySt === 'Absent' ? 'badge-coral' : 'badge-neutral';
+                const pctBadge = sum.pct === null ? 'badge-neutral' : sum.pct >= 85 ? 'badge-mint' : sum.pct >= 70 ? 'badge-yellow' : 'badge-coral';
+                return `<tr>
+                  <td><strong>${s.avatar} ${esc(s.name)}</strong></td>
+                  <td>${cls ? esc(cls.name) : '<span class="muted">Unassigned</span>'}</td>
+                  <td><span class="badge ${todayBadge}">${esc(todaySt)}</span></td>
+                  <td>${sum.present}</td>
+                  <td>${sum.late}</td>
+                  <td>${sum.absent}</td>
+                  <td><span class="badge ${pctBadge}">${sum.pct !== null ? sum.pct + '% (' + sum.total + 'd)' : 'No records'}</span></td>
+                </tr>`;
+              }).join('') || '<tr><td colspan="7" class="muted">No students found for this filter.</td></tr>'}
             </tbody>
           </table>
         </div>
@@ -1939,6 +2180,13 @@ tr:last-child td { border-bottom: none; }
         <div class="kpi-card kpi-yellow"><div class="kpi-label">Assignments</div><div class="kpi-val">${asgs.length}</div></div>
         <div class="kpi-card kpi-coral"><div class="kpi-label">Needs Review</div><div class="kpi-val">${state.submissions.filter(s=>s.status==='Needs Review' && asgs.some(a=>a.id===s.assignmentId)).length}</div></div>
         <div class="kpi-card kpi-purple"><div class="kpi-label">Avg Mastery</div><div class="kpi-val">${avg!==null?avg+'%':'—'}</div></div>
+      </div>
+      <div class="card">
+        <div class="flex-between mb-12">
+          <h2 class="section-title" style="font-size:1.12rem;">📢 School Notices (${state.notices.length})</h2>
+          <button class="btn btn-soft btn-sm" id="btnPostNotice" type="button">➕ Post Notice</button>
+        </div>
+        ${state.notices.map(n => `<div style="padding:10px 12px;border-radius:12px;background:var(--school-yellow-soft);margin-bottom:8px;"><strong>${esc(n.title)}</strong> <span class="muted" style="font-size:0.78rem;">· ${esc(n.date)} · ${esc(n.from)}</span><div style="font-size:0.85rem;margin-top:4px;">${esc(n.body)}</div></div>`).join('') || '<p class="muted">No school notices right now.</p>'}
       </div>
     `;
   }
@@ -2019,7 +2267,7 @@ tr:last-child td { border-bottom: none; }
       const ls = state.lessons.filter(l => Number(l.grade) === Number(cls.grade));
       body = `
         <div class="flex-between mb-12"><span class="muted" style="font-size:0.85rem;">Lessons published here appear immediately in Students' Fun Lessons.</span><button class="btn btn-purple btn-sm" id="btnAddLesson" type="button">➕ Add Lesson</button></div>
-        <div class="grid-2">${ls.map(l => `<div class="card"><span class="badge badge-purple mb-12">${esc(l.subject)} · ${esc(l.duration)}</span><h3 style="margin:0 0 6px;font-family:var(--font-display);">${esc(l.title)}</h3><div class="muted" style="font-size:0.85rem;margin-bottom:6px;">${esc(l.objective)}</div>${l.content ? `<div style="font-size:0.82rem;white-space:pre-line;background:var(--school-cream-soft);padding:8px 10px;border-radius:10px;">${esc(l.content)}</div>` : ''}</div>`).join('') || '<div class="card">No lessons for Grade ' + cls.grade + ' yet.</div>'}</div>`;
+        <div class="grid-2">${ls.map(l => `<div class="card"><div class="flex-between mb-12"><span class="badge badge-purple">${esc(l.subject)} · ${esc(l.duration)}</span><button class="btn btn-soft btn-sm btn-del-lesson" data-lid="${l.id}" type="button" style="min-height:30px;padding:3px 8px;" title="Delete lesson">🗑️</button></div><h3 style="margin:0 0 6px;font-family:var(--font-display);">${esc(l.title)}</h3><div class="muted" style="font-size:0.85rem;margin-bottom:6px;">${esc(l.objective)}</div>${l.content ? `<div style="font-size:0.82rem;white-space:pre-line;background:var(--school-cream-soft);padding:8px 10px;border-radius:10px;">${esc(l.content)}</div>` : ''}</div>`).join('') || '<div class="card">No lessons for Grade ' + cls.grade + ' yet.</div>'}</div>`;
     } else if (tab === 'weekly') {
       const wp = (state.weeklyPlan || []).filter(w => Number(w.grade) === Number(cls.grade));
       body = `
@@ -2079,9 +2327,13 @@ tr:last-child td { border-bottom: none; }
             <label>Upload Notes File (PDF, DOCX, TXT, MD, CSV — up to 5 MB)</label>
             <input type="file" class="input" id="notesFileInput" accept=".pdf,.docx,.txt,.md,.csv,.json">
           </div>
-          <div class="field mb-12"><label>Editable Notes Review Pane</label><textarea class="textarea" id="notesReviewArea" style="min-height:130px;">${esc(state.ui.notesText)}</textarea></div>
-          <button class="btn btn-purple mobile-full" id="btnGenerateQA" type="button">✨ Generate Editable Q&amp;A</button>
+          <div class="field mb-12"><label>Editable Notes Review Pane</label><textarea class="textarea" id="notesReviewArea" style="min-height:130px;" placeholder="Paste lesson notes here or upload a PDF/DOCX/TXT file above...">${esc(state.ui.notesText)}</textarea></div>
+          <div class="flex-row">
+            <select class="select" id="notesSubjectSel" style="max-width:160px;">${['Math','EVS','English','Hindi'].map(s=>`<option ${(state.ui.notesSubject||'Math')===s?'selected':''}>${s}</option>`).join('')}</select>
+            <button class="btn btn-purple mobile-full" id="btnGenerateQA" type="button">✨ Generate Editable Q&amp;A</button>
+          </div>
         </div>
+        <div id="qaDraftsAnchor"></div>
         ${drafts.map((d, i) => `<div class="qa-edit-card"><strong>Q${i+1} (${esc(d.type)}):</strong> <input class="input draft-prompt mt-12" data-did="${d.id}" value="${esc(d.prompt)}"><div class="mt-12"><label style="font-size:0.8rem;font-weight:800;">Answer:</label><input class="input draft-ans" data-did="${d.id}" value="${esc(d.answer)}"></div></div>`).join('')}
         ${drafts.length ? `<button class="btn btn-mint mobile-full" id="btnSaveDrafts" type="button">💾 Save All to Class ${cls.grade} Bank</button>` : ''}
       `;
@@ -2158,7 +2410,8 @@ tr:last-child td { border-bottom: none; }
               </div>
               <h3 style="margin:0 0 6px;font-family:var(--font-display);">${esc(a.title)}</h3>
               <p class="muted" style="font-size:0.86rem;margin:0 0 10px;">${esc(a.instructions)}</p>
-              <div class="muted" style="font-size:0.82rem;margin-bottom:12px;">📅 Due: ${esc(a.dueDate)} · ❓ ${getQuestionsForAssignment(a).length} Qs · 🔁 ${rpLabel}</div>
+              <div class="muted" style="font-size:0.82rem;margin-bottom:10px;">📅 Due: ${esc(a.dueDate)} · ❓ ${getQuestionsForAssignment(a).length} Qs · 🔁 ${rpLabel}</div>
+              ${a.attachmentName ? `<div class="flex-between" style="background:var(--school-blue-soft);padding:8px 10px;border-radius:11px;margin-bottom:12px;font-size:0.82rem;"><span>📎 <strong>${esc(a.attachmentName)}</strong></span><button class="btn btn-soft btn-sm btn-dl-hw-file" data-aid="${a.id}" type="button" style="min-height:32px;padding:4px 10px;">📥 Download</button></div>` : ''}
 
               <div style="background:#efe8da;height:12px;border-radius:999px;overflow:hidden;display:flex;margin-bottom:12px;" aria-label="Homework completion bar">
                 <div style="width:${st.donePct}%;background:#3cb371;transition:width .3s;"></div>
@@ -2206,6 +2459,9 @@ tr:last-child td { border-bottom: none; }
               <div><strong>${stu.avatar} ${esc(stu.name)}</strong> <span class="muted" style="font-size:0.82rem;">· ${esc(asg.title)} · ${esc(sub.submittedAt)}</span></div>
               <span class="badge ${sub.status==='Graded'?'badge-mint':'badge-coral'}">${esc(sub.status)} · ${sub.finalScore}/${sub.maxScore}</span>
             </div>
+            ${asg.attachmentName ? `<div class="flex-between" style="background:var(--school-blue-soft);padding:8px 10px;border-radius:11px;margin-bottom:10px;font-size:0.82rem;"><span>📎 Question Sheet: <strong>${esc(asg.attachmentName)}</strong></span><button class="btn btn-soft btn-sm btn-dl-hw-file" data-aid="${asg.id}" type="button" style="min-height:32px;padding:4px 10px;">📥 Open Sheet</button></div>` : ''}
+            ${sub.answers && sub.answers._sheetResponse ? `<div style="background:var(--school-yellow-soft);padding:10px 12px;border-radius:12px;margin-bottom:10px;font-size:0.84rem;white-space:pre-line;"><strong>✏️ Student Worksheet Response:</strong>
+${esc(sub.answers._sheetResponse)}</div>` : ''}
             ${qs.length ? `<div style="background:var(--school-cream-soft);padding:10px 12px;border-radius:12px;margin-bottom:12px;font-size:0.84rem;">
               ${qs.map((q, i) => {
                 const given = (sub.answers && sub.answers[q.id]) || '(no answer)';
@@ -2226,16 +2482,76 @@ tr:last-child td { border-bottom: none; }
   function renderStudentInsights() {
     const cls = getActiveClass();
     const stus = getStudentsInClass(cls.id);
+    const clsAsgs = state.assignments.filter(a => a.classId === cls.id);
     return `
-      <div class="section-header"><h1 class="section-title">🌈 Student Insights — ${esc(cls.name)}</h1></div>
+      <div class="section-header">
+        <div>
+          <h1 class="section-title">🌈 Student Insights — ${esc(cls.name)}</h1>
+          <div class="muted" style="font-size:0.85rem;">Complete view of homework completion, mastery by subject, attendance, stars, and personalized tips.</div>
+        </div>
+      </div>
       <div class="grid-2">
         ${stus.map(s => {
           const m = getStudentMastery(s.id);
+          const stats = getStudentStats(s.id);
+          const att = getStudentAttendanceSummary(s.id);
+          const assigned = clsAsgs.filter(a => isAssignmentVisibleToStudent(a, s));
+          const mySubs = state.submissions.filter(sub => sub.studentId === s.id && assigned.some(a => a.id === sub.assignmentId));
+          const doneIds = new Set(mySubs.map(sub => sub.assignmentId));
+          const inProgCount = assigned.filter(a => !doneIds.has(a.id) && state.hwProgress && state.hwProgress[`${a.id}::${s.id}`] && state.hwProgress[`${a.id}::${s.id}`].status === 'in_progress').length;
+          const pendingCount = Math.max(0, assigned.length - doneIds.size - inProgCount);
+          const subjScores = {};
+          mySubs.forEach(sub => {
+            const asg = state.assignments.find(a => a.id === sub.assignmentId);
+            const subj = (asg && asg.subject) || 'General';
+            if (!subjScores[subj]) subjScores[subj] = { sum: 0, max: 0 };
+            subjScores[subj].sum += Number(sub.finalScore || 0);
+            subjScores[subj].max += Math.max(1, Number(sub.maxScore || 1));
+          });
+          const subjPills = Object.keys(subjScores).map(k => {
+            const p = Math.round((subjScores[k].sum / subjScores[k].max) * 100);
+            return `<span class="badge ${p>=80?'badge-mint':p>=60?'badge-yellow':'badge-coral'}">${esc(k)}: ${p}%</span>`;
+          }).join('');
           const recs = state.recommendations.filter(r => r.studentId === s.id);
           return `<div class="card">
-            <div class="flex-between mb-12"><strong>${s.avatar} ${esc(s.name)}</strong><span class="badge badge-purple">${m.avg!==null?m.avg+'% Mastery':'No evidence'}</span></div>
-            ${recs.map(r => `<div style="padding:9px;background:var(--school-cream-soft);border-radius:12px;margin-bottom:6px;font-size:0.86rem;"><div><strong>[${esc(r.tier)}]</strong> ${esc(r.text)}</div>${r.status==='pending'?`<button class="btn btn-mint btn-sm mt-12 btn-approve-rec" data-rid="${r.id}" type="button">✅ Approve for Student</button>`:`<span class="badge badge-mint mt-12">Approved ✓</span>`}</div>`).join('') || '<div class="muted" style="font-size:0.84rem;margin-bottom:8px;">No recommendations yet.</div>'}
-            <button class="btn btn-soft btn-sm mt-12 btn-add-tip" data-sid="${s.id}" data-sname="${esc(s.name)}" type="button">💌 Send Custom Tip</button>
+            <div class="flex-between mb-12">
+              <div><strong>${s.avatar} ${esc(s.name)}</strong><div class="muted" style="font-size:0.78rem;">${esc(s.email)}</div></div>
+              <div class="flex-row">
+                <span class="badge badge-yellow">⭐ ${stats.stars}</span>
+                <span class="badge badge-purple">${m.avg!==null?m.avg+'% Mastery':'No scores'}</span>
+              </div>
+            </div>
+            <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-bottom:10px;text-align:center;">
+              <div style="background:var(--school-mint-soft);padding:7px 4px;border-radius:10px;">
+                <div style="font-family:var(--font-display);font-size:1rem;color:#1d6f49;">${doneIds.size}/${assigned.length}</div>
+                <div style="font-size:0.7rem;font-weight:700;color:#1d6f49;">HW Done</div>
+              </div>
+              <div style="background:var(--school-yellow-soft);padding:7px 4px;border-radius:10px;">
+                <div style="font-family:var(--font-display);font-size:1rem;color:#8a5a00;">${inProgCount}</div>
+                <div style="font-size:0.7rem;font-weight:700;color:#8a5a00;">Doing Now</div>
+              </div>
+              <div style="background:var(--school-coral-soft);padding:7px 4px;border-radius:10px;">
+                <div style="font-family:var(--font-display);font-size:1rem;color:#a32535;">${pendingCount}</div>
+                <div style="font-size:0.7rem;font-weight:700;color:#a32535;">Pending</div>
+              </div>
+              <div style="background:var(--school-blue-soft);padding:7px 4px;border-radius:10px;">
+                <div style="font-family:var(--font-display);font-size:1rem;color:#185a7d;">${att.pct!==null?att.pct+'%':'—'}</div>
+                <div style="font-size:0.7rem;font-weight:700;color:#185a7d;">Attendance</div>
+              </div>
+            </div>
+            ${subjPills ? `<div class="flex-row mb-12" style="gap:6px;">${subjPills}</div>` : ''}
+            ${mySubs.length ? `<div style="background:var(--school-cream-soft);padding:8px 10px;border-radius:11px;margin-bottom:10px;font-size:0.8rem;">
+              <strong style="display:block;margin-bottom:4px;">📝 Recent Homework:</strong>
+              ${mySubs.slice(0, 3).map(sub => {
+                const asg = state.assignments.find(a => a.id === sub.assignmentId) || { title: 'Homework' };
+                return `<div class="flex-between" style="padding:2px 0;"><span>${esc(asg.title)}</span><strong>${sub.finalScore}/${sub.maxScore} (${esc(sub.status)})</strong></div>`;
+              }).join('')}
+            </div>` : ''}
+            ${recs.map(r => `<div style="padding:9px;background:var(--school-cream-soft);border-radius:12px;margin-bottom:6px;font-size:0.86rem;"><div><strong>[${esc(r.tier)}]</strong> ${esc(r.text)}</div>${r.status==='pending'?`<button class="btn btn-mint btn-sm mt-12 btn-approve-rec" data-rid="${r.id}" type="button">✅ Approve for Student</button>`:`<span class="badge badge-mint mt-12">Approved ✓</span>`}</div>`).join('') || '<div class="muted" style="font-size:0.82rem;margin-bottom:8px;">No teacher tips yet.</div>'}
+            <div class="flex-row mt-12">
+              <button class="btn btn-soft btn-sm btn-add-tip" data-sid="${s.id}" data-sname="${esc(s.name)}" type="button">💌 Send Tip</button>
+              <button class="btn btn-purple btn-sm btn-stu-full-report" data-sid="${s.id}" type="button">📊 Full Report</button>
+            </div>
           </div>`;
         }).join('') || '<div class="card">No students enrolled in ' + esc(cls.name) + ' yet.</div>'}
       </div>
@@ -2245,18 +2561,45 @@ tr:last-child td { border-bottom: none; }
   function renderAttendance() {
     const cls = getActiveClass();
     const stus = getStudentsInClass(cls.id);
-    const dt = state.ui.attendanceDate || '2026-12-14';
+    const dt = state.ui.attendanceDate || todayIso();
     const dayMap = state.attendance[dt] || {};
     return `
       <div class="section-header">
         <h1 class="section-title">📅 Attendance — ${esc(cls.name)}</h1>
-        <input type="date" class="input" id="attDatePicker" value="${esc(dt)}" style="max-width:190px;">
+        <div class="flex-row">
+          <input type="date" class="input" id="attDatePicker" value="${esc(dt)}" style="max-width:180px;">
+          ${stus.length ? `<button class="btn btn-mint btn-sm" id="btnMarkAllPresent" type="button">✅ Mark All Present</button>` : ''}
+        </div>
+      </div>
+      <div class="card mb-12">
+        <h2 class="section-title" style="font-size:1.1rem;margin-bottom:8px;">✏️ Mark Daily Attendance (${esc(dt)})</h2>
+        ${stus.map(s => {
+          const st = dayMap[s.id] || '';
+          return `<div class="flex-between" style="padding:10px 0;border-bottom:1.5px solid #f0e8da;"><div><strong>${s.avatar} ${esc(s.name)}</strong> ${!st ? '<span class="badge badge-neutral" style="margin-left:6px;font-size:0.72rem;">Not Marked</span>' : ''}</div><div class="flex-row"><button class="btn btn-sm ${st==='Present'?'btn-mint':'btn-soft'} btn-att-mark" data-sid="${s.id}" data-st="Present" type="button">✅ Present</button><button class="btn btn-sm ${st==='Late'?'btn-primary':'btn-soft'} btn-att-mark" data-sid="${s.id}" data-st="Late" type="button">⏰ Late</button><button class="btn btn-sm ${st==='Absent'?'btn-coral':'btn-soft'} btn-att-mark" data-sid="${s.id}" data-st="Absent" type="button">❌ Absent</button></div></div>`;
+        }).join('') || '<p class="muted">No students enrolled yet.</p>'}
       </div>
       <div class="card">
-        ${stus.map(s => {
-          const st = dayMap[s.id] || 'Present';
-          return `<div class="flex-between" style="padding:10px 0;border-bottom:1.5px solid #f0e8da;"><strong>${s.avatar} ${esc(s.name)}</strong><div class="flex-row"><button class="btn btn-sm ${st==='Present'?'btn-mint':'btn-soft'} btn-att-mark" data-sid="${s.id}" data-st="Present" type="button">✅ Present</button><button class="btn btn-sm ${st==='Late'?'btn-primary':'btn-soft'} btn-att-mark" data-sid="${s.id}" data-st="Late" type="button">⏰ Late</button><button class="btn btn-sm ${st==='Absent'?'btn-coral':'btn-soft'} btn-att-mark" data-sid="${s.id}" data-st="Absent" type="button">❌ Absent</button></div></div>`;
-        }).join('') || '<p class="muted">No students enrolled yet.</p>'}
+        <h2 class="section-title" style="font-size:1.1rem;margin-bottom:10px;">📊 Per-Student Attendance Summary</h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Student</th><th>Present</th><th>Late</th><th>Absent</th><th>Attendance %</th></tr>
+            </thead>
+            <tbody>
+              ${stus.map(s => {
+                const sum = getStudentAttendanceSummary(s.id);
+                const pctBadge = sum.pct === null ? 'badge-neutral' : sum.pct >= 85 ? 'badge-mint' : sum.pct >= 70 ? 'badge-yellow' : 'badge-coral';
+                return `<tr>
+                  <td><strong>${s.avatar} ${esc(s.name)}</strong></td>
+                  <td>${sum.present}</td>
+                  <td>${sum.late}</td>
+                  <td>${sum.absent}</td>
+                  <td><span class="badge ${pctBadge}">${sum.pct !== null ? sum.pct + '% (' + sum.total + 'd)' : 'No records'}</span></td>
+                </tr>`;
+              }).join('') || '<tr><td colspan="5" class="muted">No students in this class yet.</td></tr>'}
+            </tbody>
+          </table>
+        </div>
       </div>
     `;
   }
@@ -2297,8 +2640,10 @@ tr:last-child td { border-bottom: none; }
     const sCls = state.classes.find(c => c.id === session.classId) || state.classes[0];
     const ls = state.lessons.filter(l => Number(l.grade) === Number(sCls.grade));
     const rs = (state.resources || []).filter(r => Number(r.grade) === Number(sCls.grade));
+    const wp = (state.weeklyPlan || []).filter(w => Number(w.grade) === Number(sCls.grade));
     return `
       <div class="section-header"><h1 class="section-title">📖 Fun Lessons — ${esc(sCls.name)}</h1></div>
+      ${wp.length ? `<div class="card mb-12" style="background:var(--school-yellow-soft);"><h2 class="section-title" style="font-size:1.08rem;margin-bottom:10px;">📅 This Week's Class Schedule</h2><div class="grid-3">${wp.map(w => `<div class="card" style="padding:11px;background:#fff;"><div class="flex-between mb-12"><span class="badge badge-yellow">${esc(w.day)} · ${esc(w.date)}</span><span class="badge badge-blue">${esc(w.subject)}</span></div><strong>${esc(w.topic)}</strong><div class="muted" style="font-size:0.78rem;margin-top:4px;">⏰ ${esc(w.time)}</div></div>`).join('')}</div></div>` : ''}
       <div class="grid-3">${ls.map((l,i) => `<div class="class-card grade-${(i%5)+1}"><span class="badge" style="background:rgba(255,255,255,0.88);width:fit-content;">${esc(l.subject)} · ${esc(l.duration)}</span><h3 style="margin:4px 0;font-family:var(--font-display);">${esc(l.title)}</h3><div class="muted" style="font-size:0.84rem;">${esc(l.objective)}</div>${l.content ? `<div style="margin-top:8px;font-size:0.82rem;white-space:pre-line;background:rgba(255,255,255,0.7);padding:8px;border-radius:10px;">${esc(l.content)}</div>` : ''}</div>`).join('') || '<div class="card">No lessons yet!</div>'}</div>
       ${rs.length ? `<div class="card mt-18"><h3 style="margin:0 0 10px;font-family:var(--font-display);">📎 Learning Resources &amp; Activity Guides</h3><div class="grid-2">${rs.map(r => `<div style="padding:11px;border-radius:14px;background:var(--school-mint-soft);"><span class="badge badge-blue" style="margin-bottom:6px;">${esc(r.subject)} · ${esc(r.type)}</span><div><strong>${esc(r.title)}</strong></div><div class="muted" style="font-size:0.83rem;margin-top:4px;">${esc(r.summary)}</div></div>`).join('')}</div></div>` : ''}
     `;
@@ -2330,6 +2675,7 @@ tr:last-child td { border-bottom: none; }
             <h3 style="margin:0 0 6px;font-family:var(--font-display);">${esc(a.title)}</h3>
             <p class="muted" style="font-size:0.86rem;margin:0 0 8px;">${esc(a.instructions)}</p>
             <div class="muted" style="font-size:0.8rem;margin-bottom:10px;">📅 Due: ${esc(a.dueDate)} · Attempts: ${attCount}/${a.retryPolicy==='unlimited'?'∞':getMaxAttempts(a.retryPolicy)}</div>
+            ${a.attachmentName ? `<div class="flex-between" style="background:var(--school-blue-soft);padding:8px 10px;border-radius:11px;margin-bottom:10px;font-size:0.82rem;"><span>📎 <strong>${esc(a.attachmentName)}</strong></span><button class="btn btn-soft btn-sm btn-dl-hw-file" data-aid="${a.id}" type="button" style="min-height:32px;padding:4px 10px;">📥 Download Sheet</button></div>` : ''}
             ${latest && latest.teacherNote ? `<div style="background:var(--school-mint-soft);padding:8px 10px;border-radius:11px;font-size:0.83rem;margin-bottom:10px;">💬 <strong>Teacher:</strong> ${esc(latest.teacherNote)}</div>` : ''}
             <div class="flex-row">
               ${canTry ? `<button class="btn btn-primary btn-sm btn-start-hw" data-aid="${a.id}" type="button">${attCount ? '🔁 Retry Homework' : isInProgress ? '▶️ Resume Homework' : '🚀 Start Homework'}</button>` : '<span class="badge badge-mint">All Attempts Used ✓</span>'}
@@ -2364,13 +2710,15 @@ tr:last-child td { border-bottom: none; }
   function renderStudentProgress() {
     const m = getStudentMastery(session.id);
     const st = getStudentStats(session.id);
+    const att = getStudentAttendanceSummary(session.id);
     const mySubs = state.submissions.filter(s => s.studentId === session.id);
     return `
       <div class="section-header"><h1 class="section-title">🏆 My Progress</h1></div>
-      <div class="grid-3">
+      <div class="grid-4">
         <div class="kpi-card kpi-yellow"><div class="kpi-label">Fun Stars</div><div class="kpi-val">⭐ ${st.stars}</div></div>
         <div class="kpi-card kpi-mint"><div class="kpi-label">Homework Mastery</div><div class="kpi-val">${m.avg!==null?m.avg+'%':'—'}</div></div>
         <div class="kpi-card kpi-purple"><div class="kpi-label">Completed Homework</div><div class="kpi-val">${mySubs.length}</div></div>
+        <div class="kpi-card kpi-coral"><div class="kpi-label">My Attendance</div><div class="kpi-val">${att.pct!==null?att.pct+'%':'—'}</div></div>
       </div>
       <div class="card">
         <h3 style="margin:0 0 10px;font-family:var(--font-display);">🏅 My Badges</h3>
@@ -2445,7 +2793,7 @@ tr:last-child td { border-bottom: none; }
         <div class="form-grid">
           <div class="field full"><label>Homework Title</label><input class="input" id="hwTitleInp" placeholder="e.g., Fractions Practice Sheet"></div>
           <div class="field"><label>Subject</label><select class="select" id="hwSubjInp"><option>Math</option><option>EVS</option><option>English</option><option>Hindi</option></select></div>
-          <div class="field"><label>Due Date</label><input type="date" class="input" id="hwDueInp" value="2026-12-22"></div>
+          <div class="field"><label>Due Date</label><input type="date" class="input" id="hwDueInp" value="${plusDaysIso(7)}"></div>
           <div class="field"><label>Retry Policy</label><select class="select" id="hwRetryInp"><option value="1">1 Attempt Only</option><option value="2" selected>Up to 2 Attempts</option><option value="unlimited">Unlimited Retries</option></select></div>
           <div class="field"><label>Assign To</label><select class="select" id="hwTargetMode"><option value="class">Whole Class (${stus.length})</option><option value="selected">Selected Students</option></select></div>
           <div class="field full hidden" id="hwStuPickerWrap">
@@ -2456,30 +2804,53 @@ tr:last-child td { border-bottom: none; }
           </div>
           <div class="field full"><label>Instructions</label><input class="input" id="hwInstInp" placeholder="Complete all questions carefully!"></div>
           <div class="field full">
-            <label>Select Questions (${pool.length} available)</label>
-            <div style="max-height:170px;overflow:auto;border:1.5px solid var(--school-border);border-radius:12px;padding:8px;background:var(--school-cream-soft);">
+            <label>📎 Attach Question Sheet (PDF or DOCX — optional, max 2 MB)</label>
+            <input type="file" class="input" id="hwFileInp" accept=".pdf,.docx,.doc,.png,.jpg,.jpeg">
+            <div id="hwFileStatus" class="muted" style="font-size:0.78rem;margin-top:4px;">Students can download this PDF/DOCX file and submit their solved answers.</div>
+          </div>
+          <div class="field full">
+            <label>Select Bank Questions (${pool.length} available — optional if attaching a PDF/DOCX)</label>
+            <div style="max-height:160px;overflow:auto;border:1.5px solid var(--school-border);border-radius:12px;padding:8px;background:var(--school-cream-soft);">
               ${pool.slice(0, 15).map((q, idx) => `<label style="display:flex;gap:8px;align-items:flex-start;margin-bottom:6px;font-size:0.84rem;"><input type="checkbox" class="hw-q-chk" value="${q.id}" ${idx < 3 ? 'checked' : ''}> <span><strong>[${esc(q.subject)}]</strong> ${esc(q.prompt.slice(0, 80))}</span></label>`).join('')}
             </div>
           </div>
         </div>
         <div class="mt-18"><button class="btn btn-primary mobile-full" id="mPublishHw" type="button">🚀 Publish Homework to ${esc(cls.name)}</button></div>
       `, 620);
+      let attachedFile = { name: '', type: '', data: '' };
+      const hwFileEl = document.getElementById('hwFileInp');
+      if (hwFileEl) hwFileEl.onchange = (e) => {
+        const f = e.target.files && e.target.files[0];
+        if (!f) { attachedFile = { name: '', type: '', data: '' }; return; }
+        if (f.size > 2 * 1024 * 1024) {
+          hwFileEl.value = '';
+          return toast('Attachment too large (max 2 MB for cloud sync)', 'warn');
+        }
+        const reader = new FileReader();
+        reader.onload = () => {
+          attachedFile = { name: f.name, type: f.type || 'application/octet-stream', data: String(reader.result || '') };
+          const stEl = document.getElementById('hwFileStatus');
+          if (stEl) stEl.textContent = `✅ Ready to attach: ${f.name} (${Math.max(1, Math.round(f.size / 1024))} KB)`;
+        };
+        reader.readAsDataURL(f);
+      };
       const modeSel = document.getElementById('hwTargetMode');
       modeSel.onchange = () => document.getElementById('hwStuPickerWrap').classList.toggle('hidden', modeSel.value !== 'selected');
       document.getElementById('mPublishHw').onclick = () => {
         const title = document.getElementById('hwTitleInp').value.trim();
         if (!title) return toast('Enter a homework title', 'warn');
         const qIds = Array.from(document.querySelectorAll('.hw-q-chk:checked')).map(el => el.value);
-        if (!qIds.length) return toast('Select at least 1 question', 'warn');
+        if (!qIds.length && !attachedFile.data) return toast('Select at least 1 question or attach a PDF/DOCX file', 'warn');
         const qSnap = qIds.map(id => state.questions.find(q => q.id === id)).filter(Boolean);
         const tMode = modeSel.value;
         const tIds = tMode === 'selected' ? Array.from(document.querySelectorAll('.hw-stu-chk:checked')).map(el => el.value) : [];
         const newHw = {
           id: uid('asg'), classId: cls.id, subject: document.getElementById('hwSubjInp').value,
           title, instructions: document.getElementById('hwInstInp').value.trim() || 'Answer every question carefully.',
-          dueDate: document.getElementById('hwDueInp').value || '2026-12-22', published: true,
+          dueDate: document.getElementById('hwDueInp').value || plusDaysIso(7), published: true,
           retryPolicy: document.getElementById('hwRetryInp').value, targetMode: tMode, targetStudentIds: tIds,
-          questionIds: qIds, questionsSnapshot: qSnap
+          questionIds: qIds, questionsSnapshot: qSnap,
+          attachmentName: attachedFile.name, attachmentType: attachedFile.type, attachmentData: attachedFile.data
         };
         state.assignments.unshift(newHw); saveData(); pushAssignmentToCloud(newHw);
         closeModal(); renderApp(); toast(`Published "${title}" to ${cls.name}!`);
@@ -2510,7 +2881,7 @@ tr:last-child td { border-bottom: none; }
     const btnAddW = document.getElementById('btnAddWeekly');
     if (btnAddW) btnAddW.onclick = () => {
       const cls = getActiveClass();
-      openModal('📅 Add Weekly Plan Item', `<div class="form-grid"><div class="field"><label>Date</label><input type="date" class="input" id="wpDate" value="2026-12-18"></div><div class="field"><label>Subject</label><select class="select" id="wpSubj"><option>Math</option><option>EVS</option><option>English</option><option>Hindi</option></select></div><div class="field full"><label>Topic</label><input class="input" id="wpTopic" placeholder="e.g., Hands-on Fractions Activity"></div><div class="field"><label>Time</label><input class="input" id="wpTime" value="10:00 AM"></div></div><div class="mt-18"><button class="btn btn-primary mobile-full" id="mSaveWp" type="button">💾 Save Plan</button></div>`, 500);
+      openModal('📅 Add Weekly Plan Item', `<div class="form-grid"><div class="field"><label>Date</label><input type="date" class="input" id="wpDate" value="${plusDaysIso(2)}"></div><div class="field"><label>Subject</label><select class="select" id="wpSubj"><option>Math</option><option>EVS</option><option>English</option><option>Hindi</option></select></div><div class="field full"><label>Topic</label><input class="input" id="wpTopic" placeholder="e.g., Hands-on Fractions Activity"></div><div class="field"><label>Time</label><input class="input" id="wpTime" value="10:00 AM"></div></div><div class="mt-18"><button class="btn btn-primary mobile-full" id="mSaveWp" type="button">💾 Save Plan</button></div>`, 500);
       document.getElementById('mSaveWp').onclick = () => {
         const topic = document.getElementById('wpTopic').value.trim(); if (!topic) return;
         const dt = document.getElementById('wpDate').value || '2026-12-18';
@@ -2562,6 +2933,18 @@ tr:last-child td { border-bottom: none; }
         saveData(); deleteResourceFromCloud(b.dataset.rid); renderApp(); toast('Removed learning resource');
       };
     });
+    c.querySelectorAll('.btn-del-lesson').forEach(b => {
+      b.onclick = () => {
+        state.lessons = (state.lessons || []).filter(x => x.id !== b.dataset.lid);
+        saveData(); deleteLessonFromCloud(b.dataset.lid); renderApp(); toast('Deleted lesson');
+      };
+    });
+    c.querySelectorAll('.btn-del-notice').forEach(b => {
+      b.onclick = () => {
+        state.notices = (state.notices || []).filter(x => x.id !== b.dataset.nid);
+        saveData(); deleteNoticeFromCloud(b.dataset.nid); renderApp(); toast('Deleted school notice');
+      };
+    });
     c.querySelectorAll('.sel-assign-cls-teacher').forEach(sel => {
       sel.onchange = () => {
         const cls = state.classes.find(x => x.id === sel.dataset.cid);
@@ -2593,20 +2976,46 @@ tr:last-child td { border-bottom: none; }
     c.querySelectorAll('.btn-edit-hw').forEach(b => {
       b.onclick = () => {
         const a = state.assignments.find(x => x.id === b.dataset.aid); if (!a) return;
+        let editFile = { changed: false, name: a.attachmentName || '', type: a.attachmentType || '', data: a.attachmentData || '' };
         openModal('✏️ Edit Homework', `
           <div class="form-grid">
             <div class="field full"><label>Title</label><input class="input" id="ehTitle" value="${esc(a.title)}"></div>
             <div class="field"><label>Due Date</label><input type="date" class="input" id="ehDue" value="${esc(a.dueDate)}"></div>
             <div class="field"><label>Retry Policy</label><select class="select" id="ehRetry"><option value="1" ${String(a.retryPolicy)==='1'?'selected':''}>1 Attempt</option><option value="2" ${String(a.retryPolicy)==='2'?'selected':''}>2 Attempts</option><option value="unlimited" ${a.retryPolicy==='unlimited'?'selected':''}>Unlimited</option></select></div>
             <div class="field full"><label>Instructions</label><input class="input" id="ehInst" value="${esc(a.instructions)}"></div>
+            <div class="field full">
+              <label>📎 Question Sheet (PDF/DOCX — optional, max 2 MB)</label>
+              ${a.attachmentName ? `<div class="flex-between mb-12" style="background:var(--school-blue-soft);padding:6px 10px;border-radius:10px;font-size:0.82rem;"><span>Current: <strong>${esc(a.attachmentName)}</strong></span><label style="font-size:0.78rem;"><input type="checkbox" id="ehRemoveFile"> Remove</label></div>` : ''}
+              <input type="file" class="input" id="ehFileInp" accept=".pdf,.docx,.doc,.png,.jpg,.jpeg">
+              <div id="ehFileStatus" class="muted" style="font-size:0.76rem;margin-top:4px;">Upload a new file to add or replace the question sheet.</div>
+            </div>
           </div>
           <div class="mt-18"><button class="btn btn-mint mobile-full" id="mSaveEditHw" type="button">💾 Save Changes</button></div>
-        `, 520);
+        `, 560);
+        const ehFileEl = document.getElementById('ehFileInp');
+        if (ehFileEl) ehFileEl.onchange = (e) => {
+          const f = e.target.files && e.target.files[0];
+          if (!f) return;
+          if (f.size > 2 * 1024 * 1024) { ehFileEl.value = ''; return toast('Max 2 MB for cloud sync', 'warn'); }
+          const reader = new FileReader();
+          reader.onload = () => {
+            editFile = { changed: true, name: f.name, type: f.type || 'application/octet-stream', data: String(reader.result || '') };
+            const stEl = document.getElementById('ehFileStatus');
+            if (stEl) stEl.textContent = `✅ Ready to replace with: ${f.name}`;
+          };
+          reader.readAsDataURL(f);
+        };
         document.getElementById('mSaveEditHw').onclick = () => {
           a.title = document.getElementById('ehTitle').value.trim() || a.title;
           a.dueDate = document.getElementById('ehDue').value || a.dueDate;
           a.retryPolicy = document.getElementById('ehRetry').value;
           a.instructions = document.getElementById('ehInst').value.trim();
+          const rmChk = document.getElementById('ehRemoveFile');
+          if (rmChk && rmChk.checked && !editFile.changed) {
+            a.attachmentName = ''; a.attachmentType = ''; a.attachmentData = '';
+          } else if (editFile.changed) {
+            a.attachmentName = editFile.name; a.attachmentType = editFile.type; a.attachmentData = editFile.data;
+          }
           saveData(); pushAssignmentToCloud(a); closeModal(); renderApp(); toast('Homework updated!');
         };
       };
@@ -2734,20 +3143,36 @@ tr:last-child td { border-bottom: none; }
       }
     };
     c.querySelectorAll('.btn-load-sample').forEach(b => { b.onclick = () => { const sn = SAMPLE_NOTES.find(x=>x.id===b.dataset.sid); if(sn){ state.ui.notesText=sn.text; saveData(); renderApp(); } }; });
+    const notesAreaEl = document.getElementById('notesReviewArea');
+    if (notesAreaEl) notesAreaEl.oninput = () => { state.ui.notesText = notesAreaEl.value; saveData(); };
+    const notesSubjEl = document.getElementById('notesSubjectSel');
+    if (notesSubjEl) notesSubjEl.onchange = () => { state.ui.notesSubject = notesSubjEl.value; saveData(); };
     const btnGen = document.getElementById('btnGenerateQA');
     if (btnGen) btnGen.onclick = () => {
-      const txt = (document.getElementById('notesReviewArea').value || '').trim();
-      const sents = txt.split(/(?<=[.?!।])\s+/).filter(s => s.length > 20);
-      state.ui.generatedDrafts = (sents.length ? sents : ['Sample concept from notes.']).slice(0, 4).map((s, i) => ({ id: uid('d'), type: i % 2 ? 'Short Answer' : 'True/False', prompt: i % 2 ? 'Explain: ' + s.slice(0, 60) + '?' : 'True or False: ' + s, answer: i % 2 ? s : 'True' }));
-      saveData(); renderApp(); toast('Generated editable Q&A drafts!');
+      const txt = ((document.getElementById('notesReviewArea') && document.getElementById('notesReviewArea').value) || state.ui.notesText || '').trim();
+      if (!txt) return toast('Paste or upload some lesson notes first!', 'warn');
+      state.ui.notesText = txt;
+      const rawParts = txt.replace(/([.?!।])\s+/g, '$1\n').split(/\n+/).map(s => s.trim()).filter(s => s.length > 15);
+      const picked = (rawParts.length ? rawParts : [txt.slice(0, 140)]).slice(0, 4);
+      state.ui.generatedDrafts = picked.map((s, i) => ({
+        id: uid('d'),
+        type: i % 2 ? 'Short Answer' : 'True/False',
+        prompt: i % 2 ? 'Explain in your own words: ' + s.slice(0, 75) + (s.length > 75 ? '...' : '') : 'True or False: ' + s,
+        answer: i % 2 ? s : 'True'
+      }));
+      saveData(); renderApp();
+      const anchor = document.getElementById('qaDraftsAnchor');
+      if (anchor) anchor.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      toast(`Generated ${state.ui.generatedDrafts.length} editable Q&A draft(s)!`);
     };
     c.querySelectorAll('.draft-prompt').forEach(inp => { inp.oninput = () => { const d = state.ui.generatedDrafts.find(x=>x.id===inp.dataset.did); if(d){ d.prompt=inp.value; saveData(); } }; });
     c.querySelectorAll('.draft-ans').forEach(inp => { inp.oninput = () => { const d = state.ui.generatedDrafts.find(x=>x.id===inp.dataset.did); if(d){ d.answer=inp.value; saveData(); } }; });
     const btnSaveDrafts = document.getElementById('btnSaveDrafts');
     if (btnSaveDrafts) btnSaveDrafts.onclick = () => {
       const cls = getActiveClass();
+      const subj = state.ui.notesSubject || 'Math';
       state.ui.generatedDrafts.forEach(d => {
-        const q = { id: uid('q'), grade: cls.grade, subject: 'Math', type: d.type, difficulty: 'Easy', marks: 1, competency: 'Notes', prompt: d.prompt, options: d.type==='True/False'?['True','False']:[], answer: d.answer, explanation: 'From teacher notes.' };
+        const q = { id: uid('q'), grade: cls.grade, subject: subj, type: d.type, difficulty: 'Easy', marks: 1, competency: 'Notes', prompt: d.prompt, options: d.type==='True/False'?['True','False']:[], answer: d.answer, explanation: 'From teacher notes.' };
         state.questions.unshift(q);
         pushQuestionToCloud(q);
       });
@@ -2780,7 +3205,9 @@ tr:last-child td { border-bottom: none; }
       b.onclick = () => {
         const s = state.submissions.find(x=>x.id===b.dataset.subid); if(!s) return;
         const stu = state.authAccounts.find(u => u.id === s.studentId) || { name: s.studentName || 'Student' };
-        s.finalScore = Number(c.querySelector(`.sub-score-inp[data-subid="${s.id}"]`).value);
+        const rawSc = Number(c.querySelector(`.sub-score-inp[data-subid="${s.id}"]`).value);
+        const maxSc = Math.max(1, Number(s.maxScore || 1));
+        s.finalScore = Math.max(0, Math.min(maxSc, isNaN(rawSc) ? 0 : rawSc));
         s.teacherNote = (c.querySelector(`.sub-note-inp[data-subid="${s.id}"]`) || {}).value || '';
         s.status = 'Graded';
         const pct = s.maxScore ? Math.round((s.finalScore / s.maxScore) * 100) : 0;
@@ -2811,9 +3238,67 @@ tr:last-child td { border-bottom: none; }
 
     const attPicker = document.getElementById('attDatePicker');
     if (attPicker) attPicker.onchange = () => { state.ui.attendanceDate = attPicker.value; saveData(); renderApp(); };
+    const btnAllPres = document.getElementById('btnMarkAllPresent');
+    if (btnAllPres) btnAllPres.onclick = () => {
+      const cls = getActiveClass();
+      const dt = state.ui.attendanceDate || todayIso();
+      if (!state.attendance[dt]) state.attendance[dt] = {};
+      const stus = getStudentsInClass(cls.id);
+      stus.forEach(s => {
+        state.attendance[dt][s.id] = 'Present';
+        pushAttendanceToCloud(dt, cls.id, s.id, 'Present');
+      });
+      saveData(); renderApp(); toast(`Marked all ${stus.length} student(s) Present for ${dt}!`);
+    };
+    c.querySelectorAll('.btn-remove-account').forEach(b => {
+      b.onclick = () => {
+        const u = state.authAccounts.find(x => x.id === b.dataset.uid);
+        if (!u || u.role === 'admin') return;
+        openModal('🗑️ Remove Account from School?', `<p class="muted">Remove <strong>${esc(u.name)}</strong> (${esc(u.email)}) from the school roster?</p><div class="flex-row mt-18"><button class="btn btn-coral" id="mConfirmRmAcc" type="button">🗑️ Remove</button><button class="btn btn-soft" id="mCancelRmAcc" type="button">Cancel</button></div>`, 440);
+        document.getElementById('mCancelRmAcc').onclick = closeModal;
+        document.getElementById('mConfirmRmAcc').onclick = () => {
+          state.authAccounts = state.authAccounts.filter(x => x.id !== u.id);
+          saveData(); deleteProfileFromCloud(u.id); closeModal(); renderApp(); toast('Removed ' + u.name + ' from roster');
+        };
+      };
+    });
+    const admAttCls = document.getElementById('admAttClassFilter');
+    if (admAttCls) admAttCls.onchange = () => { state.ui.admAttClassId = admAttCls.value; saveData(); renderApp(); };
+    c.querySelectorAll('.btn-dl-hw-file').forEach(b => {
+      b.onclick = () => {
+        const a = state.assignments.find(x => x.id === b.dataset.aid);
+        downloadAssignmentAttachment(a);
+      };
+    });
+    c.querySelectorAll('.btn-stu-full-report').forEach(b => {
+      b.onclick = () => {
+        const stu = state.authAccounts.find(x => x.id === b.dataset.sid);
+        if (!stu) return;
+        const m = getStudentMastery(stu.id);
+        const st = getStudentStats(stu.id);
+        const att = getStudentAttendanceSummary(stu.id);
+        const clsAsgs = state.assignments.filter(a => a.classId === stu.classId && isAssignmentVisibleToStudent(a, stu));
+        const mySubs = state.submissions.filter(sub => sub.studentId === stu.id);
+        openModal(`📊 Full Report — ${stu.name}`, `
+          <div class="grid-3 mb-12">
+            <div class="kpi-card kpi-purple"><div class="kpi-label">Mastery</div><div class="kpi-val">${m.avg!==null?m.avg+'%':'—'}</div></div>
+            <div class="kpi-card kpi-mint"><div class="kpi-label">Attendance</div><div class="kpi-val">${att.pct!==null?att.pct+'%':'—'}</div></div>
+            <div class="kpi-card kpi-yellow"><div class="kpi-label">Stars</div><div class="kpi-val">⭐ ${st.stars}</div></div>
+          </div>
+          <div class="mb-12"><strong>🏅 Earned Badges:</strong> <div class="flex-row mt-12">${st.badges.map(bg => `<span class="badge badge-yellow">${esc(bg)}</span>`).join('')}</div></div>
+          <div class="mb-12"><strong>📅 Attendance Breakdown:</strong> <span class="muted">Present: ${att.present} · Late: ${att.late} · Absent: ${att.absent}</span></div>
+          <div><strong>📝 Homework History (${mySubs.length}/${clsAsgs.length} done):</strong>
+            ${clsAsgs.map(a => {
+              const sub = mySubs.find(x => x.assignmentId === a.id);
+              return `<div class="flex-between" style="padding:7px 0;border-bottom:1px solid #f0e8da;font-size:0.85rem;"><span>${esc(a.title)} <span class="muted">(${esc(a.subject)})</span></span>${sub ? `<span class="badge ${sub.status==='Graded'?'badge-mint':'badge-yellow'}">${sub.finalScore}/${sub.maxScore} · ${esc(sub.status)}</span>` : '<span class="badge badge-coral">Not Submitted</span>'}</div>`;
+            }).join('') || '<p class="muted">No homework assigned yet.</p>'}
+          </div>
+        `, 600);
+      };
+    });
     c.querySelectorAll('.btn-att-mark').forEach(b => {
       b.onclick = () => {
-        const dt = state.ui.attendanceDate || '2026-12-14';
+        const dt = state.ui.attendanceDate || todayIso();
         if (!state.attendance[dt]) state.attendance[dt] = {};
         state.attendance[dt][b.dataset.sid] = b.dataset.st;
         saveData(); pushAttendanceToCloud(dt, getActiveClass().id, b.dataset.sid, b.dataset.st); renderApp();
@@ -2824,39 +3309,74 @@ tr:last-child td { border-bottom: none; }
       b.onclick = () => {
         const a = state.assignments.find(x=>x.id===b.dataset.aid); if(!a) return;
         const qs = getQuestionsForAssignment(a);
-        if (!qs.length) return toast('No questions found in this homework.', 'warn');
-        const prevProg = (state.hwProgress || {})[`${a.id}::${session.id}`];
-        const draftAns = (prevProg && prevProg.status === 'in_progress' && prevProg.answers) ? prevProg.answers : {};
-        const initDone = qs.filter(q => String(draftAns[q.id] || '').trim()).length;
-        pushHomeworkProgress(a.id, 'in_progress', { answeredCount: initDone, totalQuestions: qs.length, answers: draftAns });
-        openModal('📝 ' + a.title, qs.map((q,i)=>{
-          const savedVal = String(draftAns[q.id] || '');
-          return `<div style="margin-bottom:12px;"><strong>Q${i+1}. ${esc(q.prompt)}</strong>${q.options && q.options.length ? q.options.map(o=>`<label style="display:block;margin-top:4px;"><input type="radio" class="hw-ans-input" name="hw_${q.id}" value="${esc(o)}" ${savedVal===String(o)?'checked':''}> ${esc(o)}</label>`).join('') : `<input class="input hw-txt hw-ans-input" data-qid="${q.id}" value="${esc(savedVal)}" style="margin-top:6px;">`}</div>`;
-        }).join('') + `<button class="btn btn-mint mobile-full" id="mSubHw" type="button">🚀 Submit Homework</button>`, 620);
-        const updateLiveCount = () => {
-          let done = 0;
-          const curAns = {};
-          qs.forEach(q => {
-            const v = q.options && q.options.length ? (document.querySelector(`input[name="hw_${q.id}"]:checked`)||{}).value||'' : (document.querySelector(`.hw-txt[data-qid="${q.id}"]`)||{}).value||'';
-            if (v.trim()) { done++; curAns[q.id] = v; }
+        const hasSheet = !!(a.attachmentName && a.attachmentData);
+        if (!qs.length && !hasSheet) return toast('No questions or worksheet found in this homework.', 'warn');
+        const totalItems = qs.length + (hasSheet ? 1 : 0);
+        const openHwRunner = () => {
+          const prevProg = (state.hwProgress || {})[`${a.id}::${session.id}`];
+          const draftAns = (prevProg && prevProg.status === 'in_progress' && prevProg.answers) ? prevProg.answers : {};
+          const initDone = qs.filter(q => String(draftAns[q.id] || '').trim()).length + (hasSheet && String(draftAns._sheetResponse || '').trim() ? 1 : 0);
+          pushHomeworkProgress(a.id, 'in_progress', { answeredCount: initDone, totalQuestions: totalItems, answers: draftAns });
+          const sheetHtml = hasSheet ? `
+            <div style="background:var(--school-blue-soft);padding:12px;border-radius:12px;margin-bottom:14px;">
+              <div class="flex-between" style="margin-bottom:8px;">
+                <strong>📎 Question Sheet: ${esc(a.attachmentName)}</strong>
+                <button class="btn btn-primary btn-sm" id="mDlHwSheet" type="button">📥 View / Download Sheet</button>
+              </div>
+              <div class="field">
+                <label>Your Written Answers for the Question Sheet</label>
+                <textarea class="textarea hw-sheet-ans hw-ans-input" id="hwSheetRespInp" placeholder="Type your answers to the attached PDF/DOCX questions here (e.g., Q1: ..., Q2: ...)..." style="min-height:110px;">${esc(draftAns._sheetResponse || '')}</textarea>
+              </div>
+            </div>` : '';
+          openModal('📝 ' + a.title, sheetHtml + qs.map((q,i)=>{
+            const savedVal = String(draftAns[q.id] || '');
+            return `<div style="margin-bottom:12px;"><strong>Q${i+1}. ${esc(q.prompt)}</strong>${q.options && q.options.length ? q.options.map(o=>`<label style="display:block;margin-top:4px;"><input type="radio" class="hw-ans-input" name="hw_${q.id}" value="${esc(o)}" ${savedVal===String(o)?'checked':''}> ${esc(o)}</label>`).join('') : `<input class="input hw-txt hw-ans-input" data-qid="${q.id}" value="${esc(savedVal)}" style="margin-top:6px;">`}</div>`;
+          }).join('') + `<button class="btn btn-mint mobile-full" id="mSubHw" type="button">🚀 Submit Homework</button>`, 620);
+          const updateLiveCount = () => {
+            let done = 0;
+            const curAns = {};
+            qs.forEach(q => {
+              const v = q.options && q.options.length ? (document.querySelector(`input[name="hw_${q.id}"]:checked`)||{}).value||'' : (document.querySelector(`.hw-txt[data-qid="${q.id}"]`)||{}).value||'';
+              if (v.trim()) { done++; curAns[q.id] = v; }
+            });
+            if (hasSheet) {
+              const sv = (document.getElementById('hwSheetRespInp') || {}).value || '';
+              if (sv.trim()) { done++; curAns._sheetResponse = sv; }
+            }
+            pushHomeworkProgress(a.id, 'in_progress', { answeredCount: done, totalQuestions: totalItems, answers: curAns });
+          };
+          const dlSheetBtn = document.getElementById('mDlHwSheet');
+          if (dlSheetBtn) dlSheetBtn.onclick = () => { updateLiveCount(); downloadAssignmentAttachment(a, openHwRunner, 'Back to Homework'); };
+          document.querySelectorAll('.hw-ans-input').forEach(el => {
+            el.addEventListener('change', updateLiveCount);
+            if (el.classList.contains('hw-txt') || el.classList.contains('hw-sheet-ans')) el.addEventListener('blur', updateLiveCount);
           });
-          pushHomeworkProgress(a.id, 'in_progress', { answeredCount: done, totalQuestions: qs.length, answers: curAns });
+          document.getElementById('mSubHw').onclick = () => {
+            let sc=0, mx=0, answeredCount=0; const ans={};
+            qs.forEach(q => {
+              mx += Number(q.marks)||1;
+              const v = q.options && q.options.length ? (document.querySelector(`input[name="hw_${q.id}"]:checked`)||{}).value||'' : (document.querySelector(`.hw-txt[data-qid="${q.id}"]`)||{}).value||'';
+              ans[q.id]=v;
+              if (v.trim()) answeredCount++;
+              if (v.trim().toLowerCase()===String(q.answer).trim().toLowerCase()) sc+=Number(q.marks)||1;
+            });
+            if (hasSheet) {
+              const sv = (document.getElementById('hwSheetRespInp') || {}).value || '';
+              ans._sheetResponse = sv;
+              if (sv.trim()) answeredCount++;
+              if (!qs.length) mx = 10;
+            }
+            if (answeredCount === 0) return toast('Please answer at least one question before submitting!', 'warn');
+            const attempt = getStudentAttemptCount(a.id, session.id) + 1;
+            const newSub = { id: uid('sub'), assignmentId: a.id, studentId: session.id, studentName: session.name, attempt, submittedAt: 'Just now', answers: ans, autoScore: sc, maxScore: Math.max(1, mx), finalScore: sc, status: 'Needs Review', teacherNote: '', overrides: [] };
+            const exIdx = state.submissions.findIndex(s => s.assignmentId === a.id && s.studentId === session.id);
+            if (exIdx >= 0) state.submissions[exIdx] = newSub; else state.submissions.unshift(newSub);
+            pushHomeworkProgress(a.id, 'completed', { attempt, answeredCount: totalItems, totalQuestions: totalItems, autoScore: sc, finalScore: sc, maxScore: Math.max(1, mx), answers: ans });
+            addStudentStars(session.id, 25, '📚 Homework Hero');
+            saveData(); closeModal(); renderApp(); toast(qs.length ? `Homework submitted! Score: ${sc}/${mx} · +25 Stars!` : 'Worksheet submitted for Teacher review! +25 Stars!');
+          };
         };
-        document.querySelectorAll('.hw-ans-input').forEach(el => {
-          el.addEventListener('change', updateLiveCount);
-          if (el.classList.contains('hw-txt')) el.addEventListener('blur', updateLiveCount);
-        });
-        document.getElementById('mSubHw').onclick = () => {
-          let sc=0, mx=0; const ans={};
-          qs.forEach(q => { mx += Number(q.marks)||1; const v = q.options && q.options.length ? (document.querySelector(`input[name="hw_${q.id}"]:checked`)||{}).value||'' : (document.querySelector(`.hw-txt[data-qid="${q.id}"]`)||{}).value||''; ans[q.id]=v; if(v.trim().toLowerCase()===String(q.answer).trim().toLowerCase()) sc+=Number(q.marks)||1; });
-          const attempt = getStudentAttemptCount(a.id, session.id) + 1;
-          const newSub = { id: uid('sub'), assignmentId: a.id, studentId: session.id, studentName: session.name, attempt, submittedAt: 'Just now', answers: ans, autoScore: sc, maxScore: mx, finalScore: sc, status: 'Needs Review', teacherNote: '', overrides: [] };
-          const exIdx = state.submissions.findIndex(s => s.assignmentId === a.id && s.studentId === session.id);
-          if (exIdx >= 0) state.submissions[exIdx] = newSub; else state.submissions.unshift(newSub);
-          pushHomeworkProgress(a.id, 'completed', { attempt, answeredCount: qs.length, totalQuestions: qs.length, autoScore: sc, finalScore: sc, maxScore: mx, answers: ans });
-          addStudentStars(session.id, 25, '📚 Homework Hero');
-          saveData(); closeModal(); renderApp(); toast(`Homework submitted! Score: ${sc}/${mx} · +25 Stars!`);
-        };
+        openHwRunner();
       };
     });
 
@@ -2867,6 +3387,9 @@ tr:last-child td { border-bottom: none; }
         const qs = getQuestionsForAssignment(a);
         openModal('🔍 Results — ' + a.title, `
           <div class="callout callout-mint mb-12"><span>🏆</span><div><strong>Score: ${sub.finalScore}/${sub.maxScore}</strong> (${sub.status})${sub.teacherNote ? `<br>💬 Teacher: ${esc(sub.teacherNote)}` : ''}</div></div>
+          ${a.attachmentName ? `<div class="flex-between mb-12" style="background:var(--school-blue-soft);padding:8px 10px;border-radius:11px;font-size:0.84rem;"><span>📎 Question Sheet: <strong>${esc(a.attachmentName)}</strong></span><button class="btn btn-soft btn-sm" id="mResOpenSheet" type="button">📥 View Sheet</button></div>` : ''}
+          ${sub.answers && sub.answers._sheetResponse ? `<div class="card mb-12" style="padding:12px;background:var(--school-yellow-soft);white-space:pre-line;font-size:0.86rem;"><strong>✏️ Your Written Worksheet Answers:</strong>
+${esc(sub.answers._sheetResponse)}</div>` : ''}
           ${qs.map((q, i) => {
             const given = (sub.answers && sub.answers[q.id]) || '(no answer)';
             const ok = String(given).trim().toLowerCase() === String(q.answer).trim().toLowerCase();
@@ -2878,6 +3401,8 @@ tr:last-child td { border-bottom: none; }
             </div>`;
           }).join('')}
         `, 620);
+        const resSheetBtn = document.getElementById('mResOpenSheet');
+        if (resSheetBtn) resSheetBtn.onclick = () => downloadAssignmentAttachment(a, () => b.click(), 'Back to Results');
       };
     });
 

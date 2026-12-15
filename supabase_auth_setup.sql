@@ -11,6 +11,10 @@ create table if not exists public.school_settings (
   updated_at timestamptz not null default now()
 );
 
+alter table public.school_settings add column if not exists school_name text not null default 'Sunrise Primary School';
+alter table public.school_settings add column if not exists teacher_invite_code text not null default 'LVL-TEACH-2026';
+alter table public.school_settings add column if not exists updated_at timestamptz not null default now();
+
 insert into public.school_settings (id, school_name, teacher_invite_code)
 values (1, 'Sunrise Primary School', 'LVL-TEACH-2026')
 on conflict (id) do nothing;
@@ -27,6 +31,11 @@ create table if not exists public.classes (
   archived boolean not null default false,
   created_at timestamptz not null default now()
 );
+
+alter table public.classes add column if not exists section text not null default 'A';
+alter table public.classes add column if not exists room text not null default 'Room 101';
+alter table public.classes add column if not exists teacher_id uuid references auth.users(id) on delete set null;
+alter table public.classes add column if not exists archived boolean not null default false;
 
 insert into public.classes (id, name, grade, section, room, join_code) values
   ('cls_1a', 'Class 1A — Sprouts', 'Class 1', 'A', 'Room 101', 'SPROUT-1A'),
@@ -47,6 +56,10 @@ create table if not exists public.profiles (
   subject text,
   created_at timestamptz not null default now()
 );
+
+alter table public.profiles add column if not exists class_id text references public.classes(id) on delete set null;
+alter table public.profiles add column if not exists avatar text not null default '🦉';
+alter table public.profiles add column if not exists subject text;
 
 -- 4. Custom & Bank Questions (synced so students on any device see teacher questions)
 create table if not exists public.questions (
@@ -185,12 +198,12 @@ alter table public.notices enable row level security;
 
 -- Role helpers
 create or replace function public.is_admin()
-returns boolean language sql security definer stable as $$
+returns boolean language sql security definer stable set search_path = public as $$
   select exists (select 1 from public.profiles where id = auth.uid() and role = 'admin');
 $$;
 
 create or replace function public.is_teacher_or_admin()
-returns boolean language sql security definer stable as $$
+returns boolean language sql security definer stable set search_path = public as $$
   select exists (select 1 from public.profiles where id = auth.uid() and role in ('admin', 'teacher'));
 $$;
 
@@ -500,3 +513,37 @@ begin
     end;
   end loop;
 end $$;
+
+-- ============================================================================
+-- FOURTH-PASS FIXES: Homework PDF/DOCX Attachments + Explicit Table Grants
+-- ============================================================================
+
+-- Allow teachers to attach a PDF or DOCX question sheet to any homework assignment
+alter table public.assignments add column if not exists attachment_name text not null default '';
+alter table public.assignments add column if not exists attachment_type text not null default '';
+alter table public.assignments add column if not exists attachment_data text not null default '';
+
+-- Ensure authenticated & anon roles have base schema/table privileges
+-- (Row Level Security policies still strictly enforce per-role access!)
+grant usage on schema public to anon, authenticated;
+grant select, insert, update, delete on all tables in schema public to authenticated;
+grant select on public.classes, public.school_settings to anon;
+grant execute on function public.is_admin() to authenticated;
+grant execute on function public.is_teacher_or_admin() to authenticated;
+alter default privileges in schema public grant select, insert, update, delete on tables to authenticated;
+
+-- ============================================================================
+-- FIFTH-PASS FIXES: Student Own-Attendance Read Policy + Admin Roster Delete
+-- ============================================================================
+
+-- Let students view their own attendance records (read-only)
+drop policy if exists "Students read own attendance" on public.attendance;
+create policy "Students read own attendance" on public.attendance for select
+  to authenticated
+  using (student_id = auth.uid()::text);
+
+-- Allow Admins to remove non-admin profiles from the school roster
+drop policy if exists "Admins delete non-admin profiles" on public.profiles;
+create policy "Admins delete non-admin profiles" on public.profiles for delete
+  to authenticated
+  using (public.is_admin() and role <> 'admin');
